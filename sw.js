@@ -1,7 +1,9 @@
 /* SOLGRAVE ── Service Worker
    自前資産は Cache First、CDN(three.js)は Stale-While-Revalidate */
-const CACHE = 'solgrave-v52';
-const CDN = 'solgrave-cdn-v52';
+const CACHE = 'solgrave-v53';
+const CDN = 'solgrave-cdn-v53';
+/* 人物の模型（VRM、1体数MB）は版を上げても消さない。模型を差し替えた時だけ、この名前を上げる */
+const MODELS = 'solgrave-models-v1';
 /* 置き方が「フォルダ分け」でも「直下まとめ」でも動くよう、
    両方の場所を候補に入れる。無い物は取得に失敗しても無視される。 */
 const ASSETS = [
@@ -91,7 +93,7 @@ self.addEventListener('install', e => {
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks =>
-    Promise.all(ks.map(k => (k === CACHE || k === CDN) ? null : caches.delete(k)))
+    Promise.all(ks.map(k => (k === CACHE || k === CDN || k === MODELS) ? null : caches.delete(k)))
   ).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
@@ -111,6 +113,18 @@ self.addEventListener('fetch', e => {
         return res;
       }).catch(() => hit);
       return hit || net;
+    }));
+    return;
+  }
+
+  // 模型：専用の倉に置き、版上げのたびに数十MBを取り直さない
+  if (url.pathname.indexOf('/models/') >= 0) {
+    e.respondWith(caches.open(MODELS).then(async c => {
+      const hit = await c.match(req);
+      if (hit) return hit;
+      const res = await fetch(req);
+      if (res && res.status === 200) c.put(req, res.clone()).catch(() => {});
+      return res;
     }));
     return;
   }
