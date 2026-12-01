@@ -67,7 +67,6 @@ export class TravelFx {
       const bend = mode === 'gate' ? 0 : 7;
       const C = [mx + nx / nl * bend, my + ny / nl * bend];
       const dPath = 'M' + A[0] + ' ' + A[1] + ' Q' + C[0] + ' ' + C[1] + ' ' + B[0] + ' ' + B[1];
-      const others = sameWorld ? '' : '';
       el.innerHTML =
         '<div class="tf-bg" style="--sky:' + hex(to.theme.sky) + '"></div>' +
         '<div class="tf-scene">' + scene(mode, to) + '</div>' +
@@ -85,7 +84,8 @@ export class TravelFx {
       path.style.strokeDasharray = '0 ' + L;
       let skip = false; el.addEventListener('click', () => { skip = true; });
       requestAnimationFrame(() => el.classList.add('on'));
-      const dur = DUR[mode] || 2600, t0 = performance.now() + 450;
+      const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const dur = (DUR[mode] || 2600) * (calm ? 0.4 : 1), t0 = performance.now() + 450;
       let arrived = false;
       const finish = async () => {
         el.classList.add('arrive');
