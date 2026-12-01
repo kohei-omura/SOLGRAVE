@@ -1175,14 +1175,31 @@ class Game {
   /** 操作する者（先頭）と供の模型・役どころを整える */
   async loadPartyModels() {
     const P = this.party, L = charOf(P.leader), C = charOf(P.companion);
+    const seq = (this._loadSeq = (this._loadSeq || 0) + 1);
     this._rigs = this._rigs || {};
-    const get = async (d) => {
-      if (this._rigs[d.id] !== undefined) return this._rigs[d.id];
-      try { this._rigs[d.id] = await loadCharacterRig(d, d.g === 'm' ? 1.8 : 1.6); }
-      catch (e) { this._rigs[d.id] = null; UI.toast(d.name + 'の模型を読めませんでした', 3000); }
-      return this._rigs[d.id];
+    this._rigP = this._rigP || {};
+    // 同じ人の模型を二重に読まない（読み込み中なら、その終わりを待つ）
+    const get = (d) => {
+      if (this._rigs[d.id] !== undefined) return Promise.resolve(this._rigs[d.id]);
+      if (!this._rigP[d.id]) {
+        this._rigP[d.id] = loadCharacterRig(d, d.g === 'm' ? 1.8 : 1.6)
+          .catch(e => { console.error(e); UI.toast(d.name + 'の模型を読めませんでした', 3000); return null; })
+          .then(rig => {
+            delete this._rigP[d.id];
+            // 読み終えた時には編成から外れていた人の模型は、持たずに捨てる
+            const P2 = this.party;
+            if (rig && d.id !== P2.leader && d.id !== P2.companion) { this._disposeRig(rig); return null; }
+            this._rigs[d.id] = rig; return rig;
+          });
+      }
+      return this._rigP[d.id];
     };
-    const [rl, rc] = await Promise.all([get(L), get(C)]);
+    // 時間がかかる時だけ、整えている途中だと知らせる
+    const slow = setTimeout(() => { if (seq === this._loadSeq) UI.toast(L.name + 'と' + C.name + 'の姿を整えています…', 2400); }, 700);
+    let rl, rc;
+    try { [rl, rc] = await Promise.all([get(L), get(C)]); } finally { clearTimeout(slow); }
+    // 待つ間に編成がまた変わっていたら、ここでは付け替えない（後の呼び出しに任せる）
+    if (seq !== this._loadSeq) return;
     // 同じ模型を二人で取り合わないよう、いったん外してから付け直す
     this.player.useAvatar(null); this.miko.useAvatar(null);
     this.player.female = L.g !== 'm';
@@ -1200,16 +1217,17 @@ class Game {
   async swapLeader() {
     if (this.phase === Phase.TITLE || this.phase === Phase.RESULT || this._swapping) return;
     this._swapping = true;
-    const P = this.party;
-    [P.leader, P.companion] = [P.companion, P.leader];
-    Party.save(P);
-    await this.loadPartyModels();
-    // 立ち位置も入れ替える
-    const a = this.player.pos.clone(); this.player.pos.copy(this.miko.pos); this.miko.pos.copy(a);
-    this.voice.alias = { hero: P.leader, miko: P.companion };
-    UI.toast(charOf(P.leader).name + 'で戦う（供：' + charOf(P.companion).name + '）', 2200);
-    this.audio.sfx('good');
-    this._swapping = false;
+    try {
+      const P = this.party;
+      [P.leader, P.companion] = [P.companion, P.leader];
+      Party.save(P);
+      this.voice.alias = { hero: P.leader, miko: P.companion };
+      await this.loadPartyModels();
+      // 立ち位置も入れ替える
+      const a = this.player.pos.clone(); this.player.pos.copy(this.miko.pos); this.miko.pos.copy(a);
+      UI.toast(charOf(P.leader).name + 'で戦う（供：' + charOf(P.companion).name + '）', 2200);
+      this.audio.sfx('good');
+    } finally { this._swapping = false; }
   }
   /** 編成を決める（ギルドから） */
   async setParty(leader, companion) {
