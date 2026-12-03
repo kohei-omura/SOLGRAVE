@@ -13,6 +13,7 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
 /* ── 値ノイズ（決定論） ───────────────────────── */
 function hash2(x, y, seed) {
@@ -112,7 +113,8 @@ export const GradeShader = {
     time: { value: 0 },
     vignette: { value: 0.82 },
     grain: { value: 0.03 },
-    aberr: { value: 0.0002 }
+    aberr: { value: 0.0002 },
+    anime: { value: 0 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -120,7 +122,7 @@ export const GradeShader = {
   `,
   fragmentShader: `
     uniform sampler2D tDiffuse;
-    uniform float time, vignette, grain, aberr;
+    uniform float time, vignette, grain, aberr, anime;
     varying vec2 vUv;
     float rand(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -136,13 +138,14 @@ export const GradeShader = {
       col.a = 1.0;
       // 映画のような色：暗部は青く、明部は暖かく、ゆるいS字で締める
       float l = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
-      col.rgb = mix(col.rgb, col.rgb * vec3(0.92, 0.98, 1.08), (1.0 - smoothstep(0.0, 0.45, l)) * 0.55);
-      col.rgb = mix(col.rgb, col.rgb * vec3(1.06, 1.01, 0.93), smoothstep(0.55, 1.0, l) * 0.5);
+      float cool = mix(0.55, 0.25, anime), warm = mix(0.5, 0.3, anime);
+      col.rgb = mix(col.rgb, col.rgb * vec3(0.92, 0.98, 1.08), (1.0 - smoothstep(0.0, 0.45, l)) * cool);
+      col.rgb = mix(col.rgb, col.rgb * vec3(1.06, 1.01, 0.93), smoothstep(0.55, 1.0, l) * warm);
       col.rgb = clamp(col.rgb, 0.0, 1.0);
-      col.rgb = mix(col.rgb, col.rgb * col.rgb * (3.0 - 2.0 * col.rgb), 0.28);
-      // 彩度を少しだけ持ち上げる
+      col.rgb = mix(col.rgb, col.rgb * col.rgb * (3.0 - 2.0 * col.rgb), mix(0.28, 0.18, anime));
+      // 彩度を持ち上げる（アニメ調はさらに鮮やかに）
       float l2 = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
-      col.rgb = mix(vec3(l2), col.rgb, 1.08);
+      col.rgb = mix(vec3(l2), col.rgb, mix(1.08, 1.22, anime));
       // ビネット
       float v = smoothstep(0.85, 0.18, length(d) * vignette);
       col.rgb *= mix(0.78, 1.0, v);
@@ -155,16 +158,83 @@ export const GradeShader = {
 };
 
 /* ── レンダラ一式 ─────────────────────────── */
+/**
+ * アニメ調（原神・ゼンゼロ型）の陰影：光と影の境を細い帯にして、面をくっきり塗り分ける。
+ * すべての質感のある材質（MeshStandard／Physical）の直接光に効く。材質の作り直しは不要。
+ * 材質が初めて組み立てられる前に一度だけ呼ぶ。
+ */
+export function applyAnimeShading() {
+  const C = THREE.ShaderChunk;
+  if (C.__anime) return;
+  const from = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );\n\n\tvec3 irradiance = dotNL * directLight.color;';
+  if (C.lights_physical_pars_fragment.indexOf(from) < 0) return;
+  C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(from,
+    'float ndl = dot( geometryNormal, directLight.direction );\n\tfloat dotNL = saturate( ndl );\n' +
+    '\t// 光の当たる側は明るく一様に、影の側は一段落とす（境は細い帯）\n' +
+    '\tvec3 irradiance = directLight.color * mix( 0.14, 0.94, smoothstep( 0.0, 0.08, ndl ) );');
+  C.__anime = true;
+}
+
+/**
+ * アニメ調の場面描画：場面を描いたうえで、奥行きの段差（物の外形）に細い輪郭線を引く。
+ * 平らな面の奥行きの傾きでは線が出ないよう、奥行きの逆数の二階差分で段差だけを拾う。
+ * RenderPass の代わりに一番先に置く（描画の呼び出し数は増えない。全画面の処理が一回増えるだけ）。
+ */
+class AnimeScenePass extends Pass {
+  constructor(scene, camera) {
+    super();
+    this.scene = scene; this.camera = camera;
+    this.rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+    this.rt.depthTexture = new THREE.DepthTexture(1, 1);
+    this.rt.depthTexture.type = THREE.UnsignedIntType;
+    this.quad = new FullScreenQuad(new THREE.ShaderMaterial({
+      uniforms: { tColor: { value: null }, tDepth: { value: null }, texel: { value: new THREE.Vector2() }, near: { value: 0.1 }, far: { value: 260 }, ink: { value: new THREE.Color(0x14101c) } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `
+        uniform sampler2D tColor, tDepth; uniform vec2 texel; uniform float near, far; uniform vec3 ink; varying vec2 vUv;
+        float lin(float d){ float z = d * 2.0 - 1.0; return (2.0 * near * far) / (far + near - z * (far - near)); }
+        float inv(vec2 uv){ return 1.0 / lin(texture2D(tDepth, uv).r); }
+        void main(){
+          vec4 col = texture2D(tColor, vUv);
+          float dc = texture2D(tDepth, vUv).r;
+          float c = 1.0 / lin(dc);
+          vec2 o = texel * 1.6;
+          float l = inv(vUv - vec2(o.x, 0.0)), r = inv(vUv + vec2(o.x, 0.0)), u = inv(vUv + vec2(0.0, o.y)), d = inv(vUv - vec2(0.0, o.y));
+          float lap = (abs(l + r - 2.0 * c) + abs(u + d - 2.0 * c)) / max(c, 1e-5);
+          float edge = smoothstep(0.025, 0.09, lap);
+          float dist = 1.0 / max(c, 1e-5);
+          edge *= smoothstep(90.0, 30.0, dist);
+          col.rgb = mix(col.rgb, col.rgb * 0.22 + ink * 0.6, edge * 0.85);
+          gl_FragColor = col;
+        }`,
+      depthTest: false, depthWrite: false
+    }));
+  }
+  setSize(w, h) { this.rt.setSize(w, h); this.quad.material.uniforms.texel.value.set(1 / w, 1 / h); }
+  render(renderer, writeBuffer) {
+    const U = this.quad.material.uniforms;
+    U.near.value = this.camera.near; U.far.value = this.camera.far;
+    renderer.setRenderTarget(this.rt); renderer.clear(); renderer.render(this.scene, this.camera);
+    U.tColor.value = this.rt.texture; U.tDepth.value = this.rt.depthTexture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.quad.render(renderer);
+  }
+  dispose() { this.rt.dispose(); this.quad.dispose(); }
+}
+
 export class Gfx {
-  constructor(canvas, quality) {
+  constructor(canvas, quality, style) {
     this.quality = quality || 'mid';
+    this.style = style === 'anime' ? 'anime' : 'real';
+    if (this.style === 'anime') applyAnimeShading();
     this.renderer = new THREE.WebGLRenderer({
       // 縁のギザギザは後段（SMAA／FXAA）で消すので、画面そのものの多重標本は使わない（重さだけ掛かる）
       canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.62;
+    // 写実はACES（映画の階調）。アニメ調は色を濁らせないニュートラルで、明るく澄んだ色に
+    this.renderer.toneMapping = this.style === 'anime' ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = this.style === 'anime' ? 0.78 : 0.62;
     this.renderer.shadowMap.enabled = true;
     // 中・高は輪郭のやわらかい影
     this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
@@ -202,7 +272,7 @@ export class Gfx {
   _setupPost() {
     const w = window.innerWidth, h = window.innerHeight;
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(this.style === 'anime' ? new AnimeScenePass(this.scene, this.camera) : new RenderPass(this.scene, this.camera));
 
     // 高画質：物の接地や凹みに落ちる柔らかな陰（環境遮蔽）
     this.gtao = null;
@@ -227,6 +297,7 @@ export class Gfx {
 
     if (this.quality !== 'low') {
       this.grade = new ShaderPass(GradeShader);
+      if (this.style === 'anime') { const u = this.grade.material.uniforms; u.anime.value = 1; u.grain.value = 0.012; u.aberr.value = 0; u.vignette.value = 0.7; }
       this.composer.addPass(this.grade);
       if (this.quality === 'high') {
         try { this.smaa = new SMAAPass(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio()); this.composer.addPass(this.smaa); }

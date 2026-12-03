@@ -10,7 +10,7 @@ import { Enemies, Bullets, Particles, EnemyKind, Hostile, specOf } from './enemy
 import { WEAPONS, WEAPON_ORDER, GUN_STANCES, STANCE_ORDER, SlashFX, inShape } from './weapons.js';
 import { Interior } from './interior.js';
 import { ELITES } from './forms.js';
-import { ModelStore, loadAvatar, loadCharacterRig } from './avatar.js';
+import { ModelStore, loadAvatar, loadCharacterRig, setAvatarStyle } from './avatar.js';
 import { Boss } from './boss.js';
 import { Coffin } from './coffin.js';
 import { Purifier, Step } from './purifier.js';
@@ -73,7 +73,8 @@ class Game {
     UI.boot(10, '描画を用意しています…');
 
     const canvas = document.getElementById('view');
-    this.gfx = new Gfx(canvas, this.cfg.quality);
+    setAvatarStyle(this.cfg.style);
+    this.gfx = new Gfx(canvas, this.cfg.quality, this.cfg.style);
     window.addEventListener('resize', () => this.gfx.resize());
 
     UI.boot(30, '世界を組み立てています…');
@@ -1389,6 +1390,13 @@ class Game {
       this.gfx.setQuality(q.value);
       UI.toast('画質を変えました');
     });
+    const sty = document.getElementById('cfg-style');
+    if (sty) sty.addEventListener('change', () => {
+      this.cfg.style = sty.value; Config.save(this.cfg);
+      // 陰影の作りごと変わるので、読み直して反映する
+      UI.toast('描き方を変えます。読み直します…', 1500);
+      setTimeout(() => location.reload(), 900);
+    });
     const vol = document.getElementById('cfg-vol');
     if (vol) vol.addEventListener('input', () => {
       this.cfg.volume = +vol.value; Config.save(this.cfg);
@@ -1552,6 +1560,7 @@ class Game {
   syncConfigUI() {
     const set = (id, prop, v) => { const e = document.getElementById(id); if (e) e[prop] = v; };
     set('cfg-quality', 'value', this.cfg.quality);
+    set('cfg-style', 'value', this.cfg.style || 'real');
     set('cfg-vol', 'value', this.cfg.volume);
     set('cfg-mute', 'checked', this.cfg.mute);
     set('cfg-practice', 'checked', this.cfg.practice);

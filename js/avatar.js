@@ -34,6 +34,10 @@ function tx(mode, fn) {
 const _shrunk = new WeakSet();
 const _TEX = new Map();      // 模型の絵の使い回し（模型の鍵｜材質名｜差し込み口）
 const _BUF = new Map();      // 読み込んだ模型の中身（同じ物を何度も取りに行かない）
+/* 描き方：'real'＝場面の光になじむ質感の材質へ置き換える　'anime'＝VRoid本来のトゥーン（MToon・輪郭線）のまま描く */
+let _style = 'real';
+export function setAvatarStyle(s) { _style = s === 'anime' ? 'anime' : 'real'; }
+const MTOON_SLOTS = ['map', 'shadeMultiplyTexture', 'normalMap', 'emissiveMap', 'rimMultiplyTexture', 'matcapTexture', 'shadingShiftTexture', 'outlineWidthMultiplyTexture'];
 function shrinkTexture(tex, max) {
   max = max || 1024;
   const img = tex && tex.image;
@@ -148,6 +152,28 @@ export async function buildRig(buf, height, flip, name, texKey) {
   return new AvatarRig(root, vrm, gltf.animations, height, flip, SK, name, texKey);
 }
 
+
+/**
+ * MToon（トゥーン材質）は光を向きで弱めずに受けるため、写実の材質と並ぶと明るく飛びやすい。
+ * 点光源は向きに応じて和らげ、平行光（日差し・照明）は dirK 倍に抑える。MToon自身の下ごしらえは先に走らせる。
+ */
+function softenMToon(m, dirK) {
+  if (m.userData.__soft === dirK) return;
+  m.userData.__soft = dirK;
+  // MToon は下ごしらえ（版の印など）を材質そのものに持つ。最初の一度だけ控えておき、上に重ねる
+  if (!m.userData.__base) m.userData.__base = { compile: m.onBeforeCompile, key: m.customProgramCacheKey };
+  const base = m.userData.__base.compile, baseKey = m.userData.__base.key;
+  m.onBeforeCompile = (sh, renderer) => {
+    if (base) base.call(m, sh, renderer);
+    sh.fragmentShader = sh.fragmentShader
+      .replace(/getPointLightInfo\( pointLight, geometryPosition, directLight \);/g,
+        'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= 0.3 * saturate( dot( geometryNormal, directLight.direction ) * 0.8 + 0.2 );')
+      .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= ' + dirK.toFixed(3) + ';');
+  };
+  m.customProgramCacheKey = () => (baseKey ? baseKey.call(m) : '') + '|soft' + dirK;
+  m.needsUpdate = true;
+}
+
 /* ── 動かす仕組み ── */
 export class AvatarRig {
   constructor(model, vrm, clips, height, flip, SK, name, texKey) {
@@ -166,6 +192,21 @@ export class AvatarRig {
       const swap = (m) => {
         if (!m || !(m.isMToonMaterial || m.isShaderMaterial)) return m;
         if (conv.has(m)) return conv.get(m);
+        if (_style === 'anime' && m.isMToonMaterial) {
+          // アニメ調：VRoidで作った陰の色・縁の光・輪郭線をそのまま活かす。絵だけ縮めて使い回す
+          MTOON_SLOTS.forEach(slot => {
+            const t = m[slot]; if (!t || !t.isTexture) return;
+            if (this.texKey) {
+              const k = this.texKey + '|' + (m.name || '') + '|' + slot, had = _TEX.get(k);
+              if (had) { if (t !== had) { const img = t.image; if (img && img.close) img.close(); t.dispose(); } m[slot] = had; }
+              else { shrinkTexture(t); _TEX.set(k, t); }
+            } else shrinkTexture(t);
+          });
+          m.fog = true;
+          softenMToon(m, 0.6);
+          conv.set(m, m);
+          return m;
+        }
         const n = new THREE.MeshStandardMaterial({
           map: m.map || null, color: (m.color && m.color.clone()) || new THREE.Color(0xffffff),
           normalMap: m.normalMap || null, emissiveMap: m.emissiveMap || null,
@@ -454,6 +495,11 @@ export class AvatarRig {
   makePortrait() {
     const g = new THREE.Group();
     const c = this.SK.clone(this.holder);
+    // 陣中帳は別の描画装置・別の灯りで描く。トゥーン材質（MToon）は灯りの情報を材質側に持つため、
+    // 本編と同じ材質を使い回すと灯りの数が食い違って描けなくなる。陣中帳には複製を渡す（絵は共有）
+    const dup = new Map();
+    const one = m => { if (!m || !m.isShaderMaterial) return m; if (!dup.has(m)) { const n = m.clone(); delete n.userData.__base; delete n.userData.__soft; if (n.isMToonMaterial) softenMToon(n, 0.34); dup.set(m, n); } return dup.get(m); };
+    c.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
     g.add(c);
     return g;
   }
