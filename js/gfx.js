@@ -12,6 +12,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /* ── 値ノイズ（決定論） ───────────────────────── */
 function hash2(x, y, seed) {
@@ -158,7 +159,8 @@ export class Gfx {
   constructor(canvas, quality) {
     this.quality = quality || 'mid';
     this.renderer = new THREE.WebGLRenderer({
-      canvas, antialias: true, powerPreference: 'high-performance', alpha: false
+      // 縁のギザギザは後段（SMAA／FXAA）で消すので、画面そのものの多重標本は使わない（重さだけ掛かる）
+      canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -210,6 +212,9 @@ export class Gfx {
         this.gtao.blendIntensity = 0.85;
         this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 });
         this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, rings: 2, samples: 12 });
+        // 環境遮蔽はもともと柔らかくぼかす陰なので、半分の解像度で求めても見た目はほぼ同じ（重さは約1/4）
+        const gs = this.gtao.setSize.bind(this.gtao);
+        this.gtao.setSize = (w2, h2) => gs(Math.max(1, Math.ceil(w2 / 2)), Math.max(1, Math.ceil(h2 / 2)));
         this.composer.addPass(this.gtao);
       } catch (e) { this.gtao = null; }
     }
@@ -335,8 +340,8 @@ export class Gfx {
     if (this._fpsSamples.length > 30) this._fpsSamples.shift();
     const avg = this._fpsSamples.reduce((a, b) => a + b, 0) / this._fpsSamples.length;
     // 画面の書き換え回数（60Hz／120Hz）を、いちばん速かった間隔から見積もる
-    this._hzBest = Math.max((this._hzBest || 60) * 0.9995, Math.min(125, fps));
-    const hz = this._hzBest > 100 ? 120 : this._hzBest > 80 ? 90 : 60;
+    // 描く速さは毎秒60コマに揃えている（main.js）ので、狙いは60
+    const hz = 60;
     // 狙いの速さを割り続けたら描く解像度を少し下げ、余裕が続けば戻す（動的解像度）
     if (avg < hz * 0.8) {
       this._lowSince += dt; this._highSince = 0;
@@ -637,4 +642,49 @@ export function worldUV(geo, meters, matrix) {
   }
   uv.needsUpdate = true;
   return geo;
+}
+
+/**
+ * 動かない物を、同じ材質ごとに一つの形へまとめる（描画の呼び出しを大きく減らす。見た目は同じ）。
+ * root の直下にある、子を持たない普通の Mesh だけが対象。userData.keep を付けた物、
+ * 骨入り・複数材質・群れ（Instanced）は触らない。まとめた元の形は捨てる。
+ * 戻り値：{ before, after }（まとめる前と後の Mesh の数）
+ */
+export function mergeStatic(root) {
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const buckets = new Map();
+  let before = 0;
+  root.children.forEach(o => {
+    if (!o.isMesh) return;
+    before++;
+    if (o.isSkinnedMesh || o.isInstancedMesh || o.userData.keep || Array.isArray(o.material) || o.children.length || !o.visible) return;
+    const g = o.geometry;
+    if (!g || g.morphAttributes && Object.keys(g.morphAttributes).length) return;
+    const key = o.material.uuid + '|' + Object.keys(g.attributes).sort().join(',') + '|' + (g.index ? 1 : 0) + '|' + o.castShadow + '|' + o.receiveShadow + '|' + o.renderOrder;
+    let b = buckets.get(key); if (!b) buckets.set(key, b = []);
+    b.push(o);
+  });
+  const m = new THREE.Matrix4();
+  const drop = [];
+  buckets.forEach(list => {
+    if (list.length < 2) return;
+    const geos = list.map(o => { m.multiplyMatrices(inv, o.matrixWorld); const c = o.geometry.clone(); c.clearGroups(); c.applyMatrix4(m); return c; });
+    let merged = null;
+    try { merged = mergeGeometries(geos, false); } catch (e) { merged = null; }
+    geos.forEach(c => c.dispose());
+    if (!merged) return;
+    merged.computeBoundingSphere(); merged.computeBoundingBox();
+    const first = list[0];
+    const mesh = new THREE.Mesh(merged, first.material);
+    mesh.castShadow = first.castShadow; mesh.receiveShadow = first.receiveShadow; mesh.renderOrder = first.renderOrder;
+    mesh.matrixAutoUpdate = false;
+    root.add(mesh);
+    list.forEach(o => { root.remove(o); drop.push(o.geometry); });
+  });
+  // 残った物が使っていない元の形だけを捨てる
+  const still = new Set(); root.traverse(o => { if (o.geometry) still.add(o.geometry); });
+  new Set(drop).forEach(g => { if (!still.has(g)) g.dispose(); });
+  let after = 0; root.children.forEach(o => { if (o.isMesh) after++; });
+  return { before, after };
 }

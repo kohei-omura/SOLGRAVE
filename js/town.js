@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { buildFolk, folkMaterial } from './bestiary.js';
 import { planOf } from './townplan.js';
-import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, patternMaterial, worldUV } from './gfx.js';
+import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, patternMaterial, worldUV, mergeStatic } from './gfx.js';
 
 /* ── 住人 ──
    kind: 'shop' 道具屋／'inn' 宿／'smith' 鍛冶／その他は語らい相手 */
@@ -125,6 +125,10 @@ export class Town {
     const wood = patternMaterial('plank', 0x4a3424, 1.2);
     const base = patternMaterial('block', style === 'moon' ? 0x9aa0b0 : 0x8a8478, 1.6);
     const beam = patternMaterial('plank', T.timber || 0x2e2018, 1.0);
+    // 同じ見た目の材質は一つを使い回す（後でまとめて一度に描ける）
+    const winMat = new THREE.MeshStandardMaterial({ color: 0xffe8b8, emissive: new THREE.Color(0xffd48a), emissiveIntensity: 1.2 });
+    const norenHome = new THREE.MeshStandardMaterial({ color: 0x3a4a6a, side: THREE.DoubleSide, roughness: 0.9 });
+    const norenShop = new THREE.MeshStandardMaterial({ color: 0xb3424a, side: THREE.DoubleSide, roughness: 0.9 });
 
     const box = (w, h, d, x, y, z, mat, solid) => {
       const g = new THREE.BoxGeometry(w, h, d);
@@ -159,8 +163,7 @@ export class Town {
       const door = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.5, 0.12), wood);
       door.position.set(x, 1.25, z + d / 2 + 0.05);
       this.group.add(door);
-      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.9),
-        new THREE.MeshStandardMaterial({ color: kind === 'home' ? 0x3a4a6a : 0xb3424a, side: THREE.DoubleSide, roughness: 0.9 }));
+      const noren = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.9), kind === 'home' ? norenHome : norenShop);
       noren.position.set(x, 2.15, z + d / 2 + 0.14);
       if (style === 'wa') this.group.add(noren);
       // 看板（店だけ）
@@ -234,8 +237,7 @@ export class Town {
       }
       // 障子窓（灯り）
       [-1, 1].forEach(sx => {
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.8),
-          new THREE.MeshStandardMaterial({ color: 0xffe8b8, emissive: new THREE.Color(0xffd48a), emissiveIntensity: 1.2 }));
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 0.8), winMat);
         win.position.set(x + sx * (w / 2 - 1.3), ht * 0.55, z + d / 2 + 0.02);
         this.group.add(win);
       });
@@ -325,6 +327,8 @@ export class Town {
           lines: [region.desc, 'ようこそ、' + region.name + 'へ', '冒険者ギルドは東の大きな建物だよ'] }, colliders);
       });
     }
+    // 動かない建物・道・飾りを、材質ごとに一つへまとめる（見た目そのまま、描画の呼び出しを減らす）
+    try { this.mergeInfo = mergeStatic(this.group); } catch (e) { console.error(e); }
     this.built = true;
     return this;
   }
