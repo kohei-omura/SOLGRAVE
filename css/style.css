@@ -712,3 +712,92 @@ body{
   .menu-left{width:38%;min-width:180px}
   .menu-right{padding:10px 12px}
 }
+
+/* ══ UI 第三版 ── 洗練（動きは transform／opacity だけ。重さは増やさない） ══ */
+:root{
+  --kin-hi:#F4DC8E;--kin-lo:#8A6A14;
+  --glass:rgba(14,16,24,.72);--glass-hi:rgba(255,255,255,.06);
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+/* タイトル：夕暮れの空と、ゆっくり回る陽の光、漂う光の粒 */
+#title{background:
+  radial-gradient(120% 80% at 50% 118%,rgba(179,66,74,.55),rgba(179,66,74,0) 60%),
+  radial-gradient(90% 70% at 50% 0%,rgba(40,52,84,.9),rgba(10,12,20,0) 70%),
+  linear-gradient(180deg,#0a0d16,#120d12 70%,#1a0c0e);overflow:hidden}
+#title::before{content:"";position:absolute;left:50%;top:112%;width:180vmax;height:180vmax;margin:-90vmax 0 0 -90vmax;
+  background:repeating-conic-gradient(from 0deg,rgba(244,220,142,.09) 0deg 4deg,rgba(244,220,142,0) 4deg 14deg);
+  -webkit-mask:radial-gradient(circle,#000 8%,transparent 46%);mask:radial-gradient(circle,#000 8%,transparent 46%);
+  animation:tsun 90s linear infinite;pointer-events:none}
+#title::after{content:"";position:absolute;inset:-20% 0;pointer-events:none;opacity:.7;
+  background-image:radial-gradient(1.6px 1.6px at 12% 30%,#f4dc8e,transparent),radial-gradient(1.2px 1.2px at 32% 70%,#fff3c0,transparent),
+    radial-gradient(1.4px 1.4px at 58% 22%,#f4dc8e,transparent),radial-gradient(1px 1px at 76% 64%,#fff,transparent),
+    radial-gradient(1.8px 1.8px at 88% 38%,#f4dc8e,transparent),radial-gradient(1.2px 1.2px at 44% 88%,#fff3c0,transparent);
+  background-size:520px 420px;animation:tmote 38s linear infinite}
+@keyframes tsun{to{transform:rotate(360deg)}}
+@keyframes tmote{to{transform:translateY(-20%)}}
+.title-in{position:relative;z-index:1}
+.logo{background:linear-gradient(100deg,var(--kin-lo) 0%,var(--kin) 30%,var(--kin-hi) 48%,var(--kin) 62%,var(--kin-lo) 100%);
+  background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 18px rgba(201,162,39,.35));text-shadow:none;animation:tshine 7s ease-in-out infinite;padding-left:.26em}
+@keyframes tshine{0%,100%{background-position:100% 0}50%{background-position:0 0}}
+.logo-sub{display:flex;align-items:center;justify-content:center;gap:14px}
+.logo-sub::before,.logo-sub::after{content:"";width:46px;height:1px;background:linear-gradient(90deg,transparent,var(--kin))}
+.logo-sub::after{transform:scaleX(-1)}
+.title-btns{gap:12px}
+.title-btns .btn{position:relative;border-radius:999px;min-height:48px;letter-spacing:.24em;font-size:14.5px;
+  border:1px solid rgba(201,162,39,.42);color:#f2e6c8;background:linear-gradient(180deg,var(--glass-hi),rgba(255,255,255,.01));
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 6px 18px rgba(0,0,0,.35);
+  animation:tin .7s var(--ease) both}
+.title-btns .btn-fill{border-color:transparent;color:#fff;
+  background:linear-gradient(180deg,#d0596a,#b3424a 55%,#8e2e36);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 8px 26px rgba(179,66,74,.45)}
+.title-btns .btn:nth-child(2){animation-delay:.08s}.title-btns .btn:nth-child(3){animation-delay:.16s}.title-btns .btn:nth-child(4){animation-delay:.24s}
+.logo,.logo-sub{animation:tin 1s var(--ease) both, tshine 7s ease-in-out 1s infinite}
+.logo-sub{animation:tin 1s .15s var(--ease) both}
+@keyframes tin{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.title-note{opacity:.85}
+
+/* 押した手応え：沈んで光る */
+.btn,.gd-btn,.gd-tab,.gd-chip,.menu-page,.menu-tab{transition:transform .12s var(--ease),box-shadow .2s,background-color .2s,border-color .2s,color .2s}
+.btn:active,.gd-btn:active,.gd-chip:active,.menu-page:active,.menu-tab:active{transform:scale(.96);opacity:1}
+.btn:focus-visible,.gd-btn:focus-visible,.gd-tab:focus-visible{outline:2px solid var(--kin);outline-offset:2px}
+
+/* 窓が開く時：ふわりと現れる */
+.panel,.gd-in,.menu-in,.sc-box{animation:pin .26s var(--ease) both}
+@keyframes pin{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+.panel{border-radius:14px;border-color:rgba(201,162,39,.22);
+  background:linear-gradient(180deg,rgba(22,24,33,.94),rgba(11,13,20,.97));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 24px 70px rgba(0,0,0,.6)}
+.panel h2::before{width:22px;background:linear-gradient(90deg,transparent,var(--kin))}
+.menu-in{border-radius:14px;border-color:rgba(201,162,39,.22);box-shadow:0 24px 70px rgba(0,0,0,.6)}
+.toast{animation:toastin .28s var(--ease) both;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+@keyframes toastin{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
+/* 数字は桁を揃える */
+.hp-nm span,.gd-rank,#title-sun,.st-val,.tf-to{font-variant-numeric:tabular-nums}
+/* 入力欄：金の細線と朱の差し色にそろえる */
+input,select{accent-color:var(--kin)}
+.row select,.mdl-sel{-webkit-appearance:none;appearance:none;border-radius:10px;border-color:rgba(201,162,39,.32);
+  background:rgba(255,255,255,.03) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23C9A227' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center;
+  padding-right:32px;transition:border-color .2s}
+.row select:focus{outline:none;border-color:var(--kin)}
+.row input[type=range]{-webkit-appearance:none;appearance:none;height:22px;background:transparent}
+.row input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--shu),var(--kin))}
+.row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-8.5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff3c0,var(--kin) 60%,var(--kin-lo));box-shadow:0 2px 8px rgba(0,0,0,.5)}
+.row input[type=range]::-moz-range-track{height:3px;border-radius:3px;background:linear-gradient(90deg,var(--shu),var(--kin))}
+.row input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--kin)}
+.row input[type=checkbox]{-webkit-appearance:none;appearance:none;width:44px;height:26px;border-radius:13px;background:rgba(255,255,255,.1);border:1px solid var(--line);position:relative;cursor:pointer;transition:background .2s}
+.row input[type=checkbox]::after{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:#cfc8b8;transition:transform .2s var(--ease),background .2s}
+.row input[type=checkbox]:checked{background:linear-gradient(90deg,var(--shu),var(--kin));border-color:transparent}
+.row input[type=checkbox]:checked::after{transform:translateX(18px);background:#fff}
+/* 低い横画面：タイトルを詰める */
+@media (orientation:landscape) and (max-height:430px){
+  .title-btns{gap:8px;margin-top:18px}
+  .title-btns .btn{min-height:40px;padding:8px 16px}
+  .logo-sub{margin-top:6px}
+  .title-note{margin-top:12px}
+}
+#menu-close{flex:0 0 auto;min-width:0;min-height:36px;padding:6px 18px;border-radius:999px;font-size:13px;border-color:rgba(179,66,74,.6);color:#f0b8bc}
+@media (orientation:landscape) and (max-height:430px){
+  .at-map{height:max(190px,calc(100vh - 175px))}
+}
