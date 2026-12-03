@@ -152,6 +152,28 @@ export async function buildRig(buf, height, flip, name, texKey) {
   return new AvatarRig(root, vrm, gltf.animations, height, flip, SK, name, texKey);
 }
 
+
+/**
+ * MToon（トゥーン材質）は光を向きで弱めずに受けるため、写実の材質と並ぶと明るく飛びやすい。
+ * 点光源は向きに応じて和らげ、平行光（日差し・照明）は dirK 倍に抑える。MToon自身の下ごしらえは先に走らせる。
+ */
+function softenMToon(m, dirK) {
+  if (m.userData.__soft === dirK) return;
+  m.userData.__soft = dirK;
+  // MToon は下ごしらえ（版の印など）を材質そのものに持つ。最初の一度だけ控えておき、上に重ねる
+  if (!m.userData.__base) m.userData.__base = { compile: m.onBeforeCompile, key: m.customProgramCacheKey };
+  const base = m.userData.__base.compile, baseKey = m.userData.__base.key;
+  m.onBeforeCompile = (sh, renderer) => {
+    if (base) base.call(m, sh, renderer);
+    sh.fragmentShader = sh.fragmentShader
+      .replace(/getPointLightInfo\( pointLight, geometryPosition, directLight \);/g,
+        'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= 0.3 * saturate( dot( geometryNormal, directLight.direction ) * 0.8 + 0.2 );')
+      .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= ' + dirK.toFixed(3) + ';');
+  };
+  m.customProgramCacheKey = () => (baseKey ? baseKey.call(m) : '') + '|soft' + dirK;
+  m.needsUpdate = true;
+}
+
 /* ── 動かす仕組み ── */
 export class AvatarRig {
   constructor(model, vrm, clips, height, flip, SK, name, texKey) {
@@ -181,21 +203,7 @@ export class AvatarRig {
             } else shrinkTexture(t);
           });
           m.fog = true;
-          // MToonは光を向きで弱めずに受けるため、手元の灯りのような近い点光源で顔が白く飛ぶ。点光源だけ受け方を和らげる
-          if (!m.userData.__soft) {
-            m.userData.__soft = true;
-            const prevCompile = m.onBeforeCompile ? m.onBeforeCompile.bind(m) : null;
-            const prevKey = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
-            m.onBeforeCompile = (sh, renderer) => {
-              if (prevCompile) prevCompile(sh, renderer);
-              sh.fragmentShader = sh.fragmentShader.replace(/getPointLightInfo\( pointLight, geometryPosition, directLight \);/g,
-                'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= 0.3 * saturate( dot( geometryNormal, directLight.direction ) * 0.8 + 0.2 );')
-                // 日差しも向きで弱めないぶん、写実の材質と同じ明るさになるよう少し抑える（白い衣が飛ばない）
-                .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= 0.6;');
-            };
-            m.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|soft-point';
-            m.needsUpdate = true;
-          }
+          softenMToon(m, 0.6);
           conv.set(m, m);
           return m;
         }
@@ -487,6 +495,11 @@ export class AvatarRig {
   makePortrait() {
     const g = new THREE.Group();
     const c = this.SK.clone(this.holder);
+    // 陣中帳は別の描画装置・別の灯りで描く。トゥーン材質（MToon）は灯りの情報を材質側に持つため、
+    // 本編と同じ材質を使い回すと灯りの数が食い違って描けなくなる。陣中帳には複製を渡す（絵は共有）
+    const dup = new Map();
+    const one = m => { if (!m || !m.isShaderMaterial) return m; if (!dup.has(m)) { const n = m.clone(); delete n.userData.__base; delete n.userData.__soft; if (n.isMToonMaterial) softenMToon(n, 0.34); dup.set(m, n); } return dup.get(m); };
+    c.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
     g.add(c);
     return g;
   }
