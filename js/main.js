@@ -1871,6 +1871,9 @@ class Game {
   /* ── ループ ───────────────────────────── */
   loop(nowMs) {
     requestAnimationFrame(t => this.loop(t));
+    // 120Hzの画面でも毎秒60コマに揃える（無理に120を狙って解像度を落としたり、熱で息切れしたりしない）
+    if (this._lastFrameMs != null && nowMs - this._lastFrameMs < 12.5) return;
+    this._lastFrameMs = nowMs;
     const now = nowMs / 1000;
     let dt = now - this.last;
     this.last = now;
