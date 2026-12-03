@@ -34,6 +34,10 @@ function tx(mode, fn) {
 const _shrunk = new WeakSet();
 const _TEX = new Map();      // 模型の絵の使い回し（模型の鍵｜材質名｜差し込み口）
 const _BUF = new Map();      // 読み込んだ模型の中身（同じ物を何度も取りに行かない）
+/* 描き方：'real'＝場面の光になじむ質感の材質へ置き換える　'anime'＝VRoid本来のトゥーン（MToon・輪郭線）のまま描く */
+let _style = 'real';
+export function setAvatarStyle(s) { _style = s === 'anime' ? 'anime' : 'real'; }
+const MTOON_SLOTS = ['map', 'shadeMultiplyTexture', 'normalMap', 'emissiveMap', 'rimMultiplyTexture', 'matcapTexture', 'shadingShiftTexture', 'outlineWidthMultiplyTexture'];
 function shrinkTexture(tex, max) {
   max = max || 1024;
   const img = tex && tex.image;
@@ -166,6 +170,35 @@ export class AvatarRig {
       const swap = (m) => {
         if (!m || !(m.isMToonMaterial || m.isShaderMaterial)) return m;
         if (conv.has(m)) return conv.get(m);
+        if (_style === 'anime' && m.isMToonMaterial) {
+          // アニメ調：VRoidで作った陰の色・縁の光・輪郭線をそのまま活かす。絵だけ縮めて使い回す
+          MTOON_SLOTS.forEach(slot => {
+            const t = m[slot]; if (!t || !t.isTexture) return;
+            if (this.texKey) {
+              const k = this.texKey + '|' + (m.name || '') + '|' + slot, had = _TEX.get(k);
+              if (had) { if (t !== had) { const img = t.image; if (img && img.close) img.close(); t.dispose(); } m[slot] = had; }
+              else { shrinkTexture(t); _TEX.set(k, t); }
+            } else shrinkTexture(t);
+          });
+          m.fog = true;
+          // MToonは光を向きで弱めずに受けるため、手元の灯りのような近い点光源で顔が白く飛ぶ。点光源だけ受け方を和らげる
+          if (!m.userData.__soft) {
+            m.userData.__soft = true;
+            const prevCompile = m.onBeforeCompile ? m.onBeforeCompile.bind(m) : null;
+            const prevKey = m.customProgramCacheKey ? m.customProgramCacheKey.bind(m) : null;
+            m.onBeforeCompile = (sh, renderer) => {
+              if (prevCompile) prevCompile(sh, renderer);
+              sh.fragmentShader = sh.fragmentShader.replace(/getPointLightInfo\( pointLight, geometryPosition, directLight \);/g,
+                'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= 0.3 * saturate( dot( geometryNormal, directLight.direction ) * 0.8 + 0.2 );')
+                // 日差しも向きで弱めないぶん、写実の材質と同じ明るさになるよう少し抑える（白い衣が飛ばない）
+                .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= 0.6;');
+            };
+            m.customProgramCacheKey = () => (prevKey ? prevKey() : '') + '|soft-point';
+            m.needsUpdate = true;
+          }
+          conv.set(m, m);
+          return m;
+        }
         const n = new THREE.MeshStandardMaterial({
           map: m.map || null, color: (m.color && m.color.clone()) || new THREE.Color(0xffffff),
           normalMap: m.normalMap || null, emissiveMap: m.emissiveMap || null,
