@@ -136,9 +136,9 @@ class Game {
     try {
       const pr = JSON.parse(localStorage.getItem('solgrave_progress') || 'null');
       if (pr) {
-        this.maxFloor = Math.max(1, Math.min(100, pr.maxFloor || 1));
-        this.checkpoint = pr.checkpoint || null;
-        this.coin = pr.coin || 0;
+        this.maxFloor = Math.max(1, Math.min(100, Math.floor(+pr.maxFloor) || 1));
+        this.checkpoint = pr.checkpoint && pr.checkpoint.floor > 0 ? pr.checkpoint : null;
+        this.coin = Math.max(0, +pr.coin || 0);
       }
     } catch (e) {}
     this.party = Party.load(CHARACTERS);
