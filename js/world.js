@@ -4,7 +4,7 @@
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV, LOOK, toneColor, mergeStatic } from './gfx.js';
+import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, patternMaterial, worldUV, LOOK, toneColor, mergeStatic } from './gfx.js';
 import { CLOCK, animeSky, animeRidges, foliage, flowers, rayMaterial, poolMaterial, sigilMaterial } from './anime.js';
 import { biomeOf } from './biomes.js';
 
@@ -168,6 +168,12 @@ export class World {
     arr.push({ geo, x, y, z, m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
   }
   _flushGeos() {
+    if (this._crowns) {        // 地下の木の葉：葉の札を、区画ごとに一度で描く
+      const cells = new Map();
+      for (const c of this._crowns) { const k = Math.floor(c.x / 36) + ',' + Math.floor(c.z / 36); let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(c); }
+      cells.forEach(a => this.group.add(foliage(a, true)));
+      this._crowns = null;
+    }
     if (!this._geos) return;
     // 広い場面では区画（36m四方）ごとに分け、画面の外の区画を描かずに済ませる。少ない材質は分けない（呼び出しを増やさない）
     const jobs = [];
@@ -730,7 +736,7 @@ export class World {
       sky:     ['tile', 'block', 'plaster'], abyss: ['cobble', 'brick', 'cobble'], desert: ['flag', 'block', 'block'],
       void:    ['tile', 'block', 'tile']
     }[B.id] || ['flag', 'brick', 'brick'];
-    const A = LOOK.anime, tn = (c, lo, hi) => A ? toneColor(c, lo, hi) : c;
+    const A = LOOK.anime, tn = toneColor;
     const tuned = (kind, color, meters) => patternMaterial(kind, color, meters, { rough: Math.min(1, B.rough + (A ? 0.35 : 0.15)), metal: (B.metal || 0) * (A ? 0.2 : 1) });
     const floorMat = tuned(PAT[0], tn(B.floor, 0.12, 0.36), PAT[0] === 'tile' ? 2.4 : 3);
     const wallMat  = tuned(PAT[1], tn(B.wall, 0.10, 0.33), 2.6);
@@ -1701,19 +1707,13 @@ export class World {
   _addShaft(x, z) {
     const r = 3.2;
     const geo = new THREE.CylinderGeometry(r * 0.45, r * 1.25, WALL_H + 1.2, 24, 1, true);
-    const tex = noiseTexture(128, 4, 31, [1, 0.95, 0.8]);
-    tex.repeat.set(1, 2);
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xffe6a8, map: tex, transparent: true, opacity: 0.28,
-      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
-    });
-    const beam = new THREE.Mesh(geo, LOOK.anime ? rayMaterial() : mat);
+    const beam = new THREE.Mesh(geo, rayMaterial());
     beam.position.set(x, (WALL_H + 1.2) / 2 - 0.5, z);
     this.group.add(beam);
 
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(r * 1.25, 24),
-      LOOK.anime ? poolMaterial() : new THREE.MeshBasicMaterial({ color: 0xfff2cc, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+      poolMaterial()
     );
     disc.rotation.x = -Math.PI / 2; disc.position.set(x, 0.03, z);
     this.group.add(disc);
@@ -1722,7 +1722,7 @@ export class World {
     light.position.set(x, 2.6, z);
     this.group.add(light);
 
-    this.shafts.push({ x, z, r: r * 1.25, beam, disc, light, tex });
+    this.shafts.push({ x, z, r: r * 1.25, beam, disc, light });
   }
 
   _addTorch(x, z) {
@@ -1796,7 +1796,14 @@ export class World {
     const solid = (x, z, r) => this.colliders.push({ min: { x: x - r, z: z - r }, max: { x: x + r, z: z + r } });
     const pick = isStart ? [] : shoulders.filter(() => rnd() < 0.7);
     const G = this._pg || (this._pg = _propGeos());
-    const P = (g, m, x, y, z, sc, ry, rx, rz) => this._prop(g, m, x, y, z, ry || 0, sc, rx, rz);
+    const P = (g, m, x, y, z, sc, ry, rx, rz) => {
+      if (g === G.leaf) {   // 葉むらは、塊ではなく葉の札を重ねた樹冠にする
+        const r = (typeof sc === 'number' ? sc : Math.max(sc[0], sc[2])) * 0.52;
+        (this._crowns || (this._crowns = [])).push({ x, y, z, r, color: m.color.getHex(), n: r < 0.6 ? 4 : 10 });
+        return;
+      }
+      this._prop(g, m, x, y, z, ry || 0, sc, rx, rz);
+    };
     const H = WALL_H;
     /* ── 小物の部品 ── */
     // 根元から伸びる枝（rx：傾き、ry：向き）。先へ行くほど細く、枝分かれする
@@ -1885,7 +1892,13 @@ export class World {
               for (let q = 0; q < 4; q++) P(G.sph, spot, x + ox + Math.cos(q * 1.6) * 0.14 * s, 0.47 * s, z + oz + Math.sin(q * 1.6) * 0.14 * s, 0.05 * s); }
           } else { rock(x, 0.15, z, [0.8, 0.45, 0.7], rockM, moss); for (let k = 0; k < 6; k++) P(G.blade, leaf2, x + (rnd() - 0.5) * 1.2, 0.25, z + (rnd() - 0.5) * 1.2, [0.35, 0.5, 0.35], rnd() * 6, (rnd() - 0.5) * 0.5); }
         });
-        for (let k = 0; k < 6; k++) P(G.leaf, leaf, cx + (rnd() - 0.5) * w, H - 0.6, cz + (rnd() - 0.5) * d, [2.2, 1.0, 2.2], rnd() * 6);
+        // 蔦：壁の上から垂れる葉むら（部屋の真ん中に浮かべると、見下ろした時に人が隠れる）
+        for (let k = 0; k < 8; k++) {
+          const sd = k % 4, ew = sd > 1, half = (ew ? d : w) / 2 - 0.8, o = (rnd() * 2 - 1) * half;
+          if ([c.N, c.S, c.W, c.E][sd] && Math.abs(o) < 4) continue;       // 戸口はふさがない
+          const e = (sd % 2 ? 1 : -1) * ((ew ? w : d) / 2 - 0.45), vx = ew ? cx + e : cx + o, vz = ew ? cz + o : cz + e;
+          for (let q = 0; q < 3; q++) P(G.leaf, q % 2 ? leaf : leaf2, vx + (ew ? 0 : (rnd() - 0.5) * 0.8), H - 0.3 - q * 0.7, vz + (ew ? (rnd() - 0.5) * 0.8 : 0), 1.1 - q * 0.22, rnd() * 6);
+        }
         break;
       }
       case 'palace': {
@@ -2441,7 +2454,6 @@ export class World {
       }
     }
     for (const s of this.shafts) {
-      if (s.tex) { s.tex.offset.y = (t * 0.12) % 1; }
       s.light.intensity = 4.5 + Math.sin(t * 2.1 + s.x) * 0.4;
     }
   }

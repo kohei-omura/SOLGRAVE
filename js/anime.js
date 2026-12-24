@@ -171,7 +171,7 @@ function leafTexture() {
  * 樹冠をまとめて一回の描画で作る。
  * @param crowns [{ x, y, z, r, color, n }]　球の中心・半径・葉の色・札の数
  */
-export function foliage(crowns) {
+export function foliage(crowns, cull) {
   let total = 0; crowns.forEach(c => { total += c.n || 18; });
   const geo = new THREE.PlaneGeometry(1, 1);
   const N = new Float32Array(total * 3), Rn = new Float32Array(total);
@@ -214,7 +214,7 @@ export function foliage(crowns) {
   });
   geo.setAttribute('aN', new THREE.InstancedBufferAttribute(N, 3));
   geo.setAttribute('aR', new THREE.InstancedBufferAttribute(Rn, 1));
-  im.frustumCulled = false; im.receiveShadow = false;
+  im.frustumCulled = !!cull; im.receiveShadow = false;
   return im;
 }
 
