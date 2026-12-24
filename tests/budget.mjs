@@ -1,7 +1,7 @@
 /* 重さの上限：どの層・街でも描く三角形が増えすぎないか、行き来や仲間の入れ替えで記憶が膨らまないか */
 import { withGame } from './harness.mjs';
 export const name = '重さの上限と記憶の漏れ';
-const MAX_K = 1300, MAX_MB = 60;                     // 一つの場面に置く三角形（千）と、形のデータの上限
+const MAX_K = 1000, MAX_MB = 40;                     // 一つの場面に置く三角形（千）と、形のデータの上限
 export default () => withGame({ quality: 'high' }, async ({ ev, wait, errors }) => {
   const bad = [], seen = [];
   await ev(() => { __g.maxFloor = 100; __g.guild.visited = ['hinomori', 'luminas']; __g.startRun(); });

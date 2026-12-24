@@ -31,6 +31,8 @@ import { Minimap } from './minimap.js';
 import { Menu } from './menu.js';
 import { UI } from './ui.js';
 import { Save, Config } from './save.js';
+import { playEnding } from './ending.js';
+import { Move } from './move.js';
 import { Audio, Voice, LINES } from './audio.js';
 
 const Phase = {
@@ -38,6 +40,8 @@ const Phase = {
   BOSS: 'boss', SEAL: 'seal', CARRY: 'carry', PILE: 'pile', RESULT: 'result',
   INTERIOR: 'interior'
 };
+
+const LAST_FLOOR = 100;      // ここを浄めると夜明けを迎える
 
 class Game {
   constructor() {
@@ -60,6 +64,7 @@ class Game {
     this.coin = 0;
     this.talking = null;
     this.maxFloor = 1;      // 到達した最も深い階
+    this.cleared = 0;       // 百層を浄めた回数
     this.checkpoint = null; // 一時記録 {floor}
     this.camYaw = 0;       // 視点の向き
     this.camPitch = 0.62;  // 見下ろす角度
@@ -139,6 +144,7 @@ class Game {
         this.maxFloor = Math.max(1, Math.min(100, Math.floor(+pr.maxFloor) || 1));
         this.checkpoint = pr.checkpoint && pr.checkpoint.floor > 0 ? pr.checkpoint : null;
         this.coin = Math.max(0, +pr.coin || 0);
+        this.cleared = Math.max(0, Math.floor(+pr.cleared) || 0);
       }
     } catch (e) {}
     this.party = Party.load(CHARACTERS);
@@ -155,6 +161,7 @@ class Game {
       hero: () => this.player.makePortrait(),
       miko: () => this.miko.makePortrait()
     });
+    this.titleMark();
     // 仲間それぞれの、はじめの装備
     this.outfitMembers();
     this.menu.onChange = () => { this.outfitMembers(); Party.save(this.party); this.applyStats(); };
@@ -261,7 +268,7 @@ class Game {
   saveProgress() {
     try {
       localStorage.setItem('solgrave_progress', JSON.stringify({
-        maxFloor: this.maxFloor, checkpoint: this.checkpoint, coin: this.coin }));
+        maxFloor: this.maxFloor, checkpoint: this.checkpoint, coin: this.coin, cleared: this.cleared }));
     } catch (e) {}
   }
 
@@ -1418,7 +1425,10 @@ class Game {
     });
 
     on('btn-start', () => { this.audio.unlock(); this.voice.unlock(); this.startRun(); });
-    on('btn-config', () => { this.syncConfigUI(); UI.show('config'); });
+    on('btn-config', () => { this.syncConfigUI(); Move.prepare(); UI.show('config'); });
+    on('mv-copy', () => { this.saveProgress(); if (this.guild) this.guild.save(); Party.save(this.party); Move.copy(); });
+    on('mv-paste', () => Move.paste('mv-ta'));
+    Move.renderBar('movebar');
     on('btn-menu-title', () => { this.menu.hasKey = this.hasKey; this.menu.show('hero'); });
     on('menu-close', () => { this.menu.hide(); Party.save(this.party); });
     document.querySelectorAll('.menu-page').forEach(b => {
@@ -1773,7 +1783,12 @@ class Game {
 
     // ── 対峙の会話 ──
     await UI.cutin('第 ' + this.floor + ' 層　主 の 間', 1500);
-    const talks = [
+    const talks = this.floor >= LAST_FLOOR ? [
+      { who: 'boss', t: lord + '「百の夜を越えたか。……我こそは、最初の夜」' },
+      { who: 'hero', t: '「なら、ここが最後の夜だ」' },
+      { who: 'miko', t: this.party.companion === 'hiyori' ? '日和「朝を、迎えに行きましょう。ふたりで」' : charOf(this.party.companion).name + '「朝を、迎えに行こう。一緒に」' },
+      { who: 'boss', t: lord + '「ならば見せよ。夜を終わらせる、その灯りを」' }
+    ] : [
       { who: 'boss', t: lord + '「……よくぞ来た、陽の子よ」' },
       { who: 'hero', t: '「お前で最後だ。地の底に、もう夜は残さない」' },
       { who: 'miko', t: this.party.companion === 'hiyori' ? '日和「……ご武運を。わたくしが、必ずお守りします」' : charOf(this.party.companion).name + '「背中は任せて。必ず、一緒に帰ろう」' },
@@ -1872,21 +1887,40 @@ class Game {
     this.voice.say(null, 'hero', { segments: [{ t: 'ひとつ', p: 1.05, r: 1.05, gap: 140 }, { t: '祓ったな', p: 1.0, r: 1.0 }] });
     UI.toast('浄化率 ' + res.rate + '％　経験 ' + exp + gearMsg, 4200);
 
-    // 次の階へ
-    this.floor = Math.min(100, this.floor + 1);
+    // 次の階へ（百層が最後。浄めたら、夜明けを迎える）
+    const last = this.floor >= LAST_FLOOR;
+    if (last) { this.cleared++; if (this.cleared === 1) this.coin += 10000; }
+    else this.floor++;
     if (this.floor > this.maxFloor) this.maxFloor = this.floor;
     this.checkpoint = null;
     this.saveProgress();
-    UI.toast('地の底がさらに深くなった　――　第 ' + this.floor + ' 層', 4000);
+    if (last) { try { await this.dawn(); } catch (e) { console.warn('結末', e); } }
+    else UI.toast('地の底がさらに深くなった　――　第 ' + this.floor + ' 層', 4000);
     this.coffin.hide();
     this.pile.active = false; this.pile.done = false;
     this.pile.group.visible = false;
     this.pile.setWraith(null);
     this.enterSurface();
     this.player.cheer();
-    UI.objective('陽力を溜め、第' + this.floor + '層へ');
+    UI.objective(last ? '夜は明けた。――　望むなら、どの層へも降りられる' : '陽力を溜め、第' + this.floor + '層へ');
+    if (last && this.cleared === 1) UI.toast('夜明けの祝いに、陽貨 10000 を授かった', 4200);
     this._finishing = false;
   }
+
+  /** 百層を浄めた結末 */
+  async dawn() {
+    const G = this.guild, mate = this.party.companion, sp = (G && G.spouses) || [];
+    UI.hide('hud'); UI.hide('pad');
+    this.audio.startBGM('surface');
+    try {
+      await playEnding({ hero: charOf(this.party.leader).name, mate: charOf(mate).name, mateId: mate, married: sp.indexOf(mate) >= 0,
+        spouses: sp.filter(id => id !== mate).slice(0, 4).map(id => charOf(id).name), times: this.cleared,
+        stats: [['旅した日', ((G && G.day) || 1) + '日'], ['力量', 'Lv.' + this.party.hero.lv], ['伴侶', sp.length + '人'], ['子ども', ((G && G.children) || []).length + '人']] });
+    } finally { UI.show('hud'); if ('ontouchstart' in window) UI.show('pad'); this.titleMark(); }
+  }
+
+  /** 百層を浄めた証を、表題に灯す */
+  titleMark() { const t = document.getElementById('title'); if (t) t.classList.toggle('dawned', this.cleared > 0); }
 
   async showResult(res) {
     this.phase = Phase.RESULT;
