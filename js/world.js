@@ -3,7 +3,8 @@
      部屋5〜8＋通路。天窓（シャフト）でのみ陽力を補給できる
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV } from './gfx.js';
+import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV, LOOK } from './gfx.js';
+import { CLOCK, animeSky, animeRidges, foliage, flowers } from './anime.js';
 import { biomeOf } from './biomes.js';
 
 const WALL_H = 6.5;      // 天井を高く
@@ -284,7 +285,7 @@ export class World {
     const wood  = patternMaterial('plank', 0x6a5238, 1.6);
 
     /* ── 街の敷石（中央の広場と大路） ── */
-    const plaza = new THREE.Mesh(new THREE.CircleGeometry(20, 48), patternMaterial('cobble', 0xb0a490, 2.2));
+    const plaza = new THREE.Mesh(new THREE.CircleGeometry(20, 48), patternMaterial('cobble', LOOK.anime ? new THREE.Color(0xc0b8b0).lerp(new THREE.Color(this.theme.plaster || 0xc0b8b0), 0.35).getHex() : 0xb0a490, 2.2));
     plaza.rotation.x = -Math.PI / 2; plaza.position.set(0, 0.02, 0);
     plaza.receiveShadow = true;
     this.group.add(plaza);
@@ -451,6 +452,11 @@ export class World {
 
   /** 空：天頂の青から地平の白、太陽の光暈（外部画像なし） */
   _sky() {
+    if (LOOK.anime) {
+      this.sky = animeSky(this.theme); this.group.add(this.sky);
+      this.group.add(animeRidges(this.theme));
+      return;
+    }
     // 地域の空の色：天頂は深く、地平は淡く。星海・魔界は夜空に星を散らす
     const base = new THREE.Color((this.theme && this.theme.sky) || 0xa8bcd4);
     const dark = base.r + base.g + base.b < 0.35;
@@ -580,6 +586,7 @@ export class World {
         { vec4 wp = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
           float sway = sin(uTime * 1.7 + wp.x * 0.35 + wp.z * 0.23) * 0.5 + sin(uTime * 3.1 + wp.x * 0.9) * 0.2;
           transformed.x += sway * position.y * position.y * 0.35; transformed.z += sway * position.y * position.y * 0.18; }`);
+      if (LOOK.anime) sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n gl_FragColor.a = 0.4;');
     };
     this._grassMat = gmat;
     const grass = new THREE.InstancedMesh(blade, gmat, COUNT);
@@ -595,6 +602,7 @@ export class World {
       m.compose(pos, q, sc);
       grass.setMatrixAt(n, m);
       c.setHSL(0.22 + rnd() * 0.07, 0.45 + rnd() * 0.2, 0.26 + rnd() * 0.12);
+      if (LOOK.anime) { const pt = Math.sin(x * 0.07) * Math.cos(z * 0.09); c.setHSL(0.255 + pt * 0.045 + (rnd() - 0.5) * 0.02, 0.62, 0.36 + pt * 0.05 + rnd() * 0.07); }
       grass.setColorAt(n, c);
       n++;
     }
@@ -606,6 +614,7 @@ export class World {
     const bark = patternMaterial('bark', 0x5a4432, 1.0);
     const leaves = [patternMaterial('dirt', 0x5a9a44, 1.2, { rough: 0.8 }), patternMaterial('dirt', 0x6aa84c, 1.2, { rough: 0.8 }), patternMaterial('dirt', 0x4a8a3c, 1.2, { rough: 0.8 })];
     const PG = this._pg || (this._pg = _propGeos());
+    const crowns = [], sakura = this.theme && this.theme.props === 'sakura';
     let trees = 0;
     for (let i = 0; i < 400 && trees < 70; i++) {
       const x = (rnd() - 0.5) * 200, z = (rnd() - 0.5) * 200;
@@ -617,12 +626,25 @@ export class World {
         const a = k * 2.1 + rnd(), rx = 0.7 + rnd() * 0.3, L = 1.6 + rnd();
         this._prop(PG.taper, bark, x + Math.sin(rx) * Math.sin(a) * L / 2, hgt * 0.7 + Math.cos(rx) * L / 2, z + Math.sin(rx) * Math.cos(a) * L / 2, a, [0.3, L, 0.3], rx);
       }
-      for (let k = 0; k < 9; k++) {   // 葉叢：上ほど小さく、外へ張り出す
+      if (LOOK.anime) {          // 葉の札を重ねた、ふわりとした樹冠（全部の木を一度に描く）
+        const col = sakura && rnd() < 0.75 ? 0xf49ab8 : [0x4f9a3a, 0x68ac3c, 0x3a8a4a][trees % 3];
+        crowns.push({ x, y: hgt + 1.3, z, r: 2.1 + rnd() * 0.5, color: col, n: 20 });
+        for (let k = 0; k < 3; k++) { const a = k * 2.1 + rnd(), r = 1.5 + rnd() * 0.5; crowns.push({ x: x + Math.cos(a) * r, y: hgt + (rnd() - 0.4) * 0.9, z: z + Math.sin(a) * r, r: 1.4 + rnd() * 0.4, color: col, n: 11 }); }
+      } else for (let k = 0; k < 9; k++) {   // 葉叢：上ほど小さく、外へ張り出す
         const a = rnd() * 6.28, r = k < 3 ? rnd() * 0.6 : 1.0 + rnd() * 1.2, y = hgt + (k < 3 ? 0.8 + rnd() : (rnd() - 0.3) * 1.4);
         this._prop(PG.leaf, leaves[k % 3], x + Math.cos(a) * r, y, z + Math.sin(a) * r, rnd() * 3, (k < 3 ? 2.4 : 1.8) + rnd() * 1.2);
       }
       this.colliders.push({ min: { x: x - 0.5, z: z - 0.5 }, max: { x: x + 0.5, z: z + 0.5 } });
       trees++;
+    }
+    if (LOOK.anime) {
+      this.group.add(foliage(crowns));
+      const spots = [];
+      for (let i = 0; i < 1600 && spots.length < 520; i++) {
+        const x = (rnd() - 0.5) * 170, z = (rnd() - 0.5) * 170;
+        if (free(x, z) && Math.sin(x * 0.13) + Math.cos(z * 0.11) > 0.35) spots.push([x, z, rnd()]);
+      }
+      this.group.add(flowers(spots, sakura ? [0xffb8d0, 0xffffff, 0xf48ab0] : [0xffffff, 0xffd84a, 0xff8aa8, 0x9ab0ff]));
     }
     this._flushGeos();
   }
@@ -2289,6 +2311,7 @@ export class World {
     const dt = this._lastT != null ? Math.min(0.1, t - this._lastT) : 0.016;
     this._lastT = t;
     this._updateGimmick(t, dt);
+    CLOCK.value = t;
     if (this._grassMat) this._grassMat.userData.uTime.value = t;
     if (this._lavaMats) this._lavaMats.forEach(m => { m.emissiveIntensity = 1.8 + Math.sin(t * 1.7) * 0.6; });
     if (this.gimmicks) {

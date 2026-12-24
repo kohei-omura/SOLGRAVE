@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import { buildFolk, folkMaterial } from './bestiary.js';
 import { planOf } from './townplan.js';
-import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, patternMaterial, worldUV, mergeStatic } from './gfx.js';
+import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, patternMaterial, worldUV, mergeStatic, LOOK } from './gfx.js';
+import { foliage } from './anime.js';
 
 /* ── 住人 ──
    kind: 'shop' 道具屋／'inn' 宿／'smith' 鍛冶／その他は語らい相手 */
@@ -249,22 +250,25 @@ export class Town {
     });
 
     // ── 道の石畳 ──
+    // アニメ調の舗装は、ぼけた石肌ではなく輪郭のはっきりした敷石で
+    const pave = col => LOOK.anime ? patternMaterial('flag', new THREE.Color(col).lerp(new THREE.Color(T.plaster || 0xe8e0cc), 0.6).multiply(new THREE.Color(0.95, 0.96, 1.03)).getHex(), 3) : stoneMaterial(204, col);
+    const fit = m => { if (m.material.userData.worldUV) { m.updateMatrixWorld(true); worldUV(m.geometry, m.material.userData.worldUV, m.matrixWorld); } };
     const strip = (x, z, w, d, ry, col) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), stoneMaterial(204, col || 0xb0a690));
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), pave(col || 0xb0a690));
       m.rotation.x = -Math.PI / 2; m.rotation.z = ry || 0; m.position.set(x, 0.025, z);
-      m.receiveShadow = true; this.group.add(m); return m;
+      m.receiveShadow = true; fit(m); this.group.add(m); return m;
     };
     if (plan.roads === 'grid') {
       // 区画を分ける小径
       [[-19, 0, 4, 44], [19, 0, 4, 44], [0, -20, 60, 4]].forEach(([x, z, w, d]) => strip(x, z, w, d));
     }
     if (plan.plaza) {
-      const pz = new THREE.Mesh(new THREE.CircleGeometry(plan.plaza, 48), stoneMaterial(204, 0xc2b89e));
-      pz.rotation.x = -Math.PI / 2; pz.position.set(0, 0.03, -2); pz.receiveShadow = true; this.group.add(pz);
+      const pz = new THREE.Mesh(new THREE.CircleGeometry(plan.plaza, 48), pave(0xc2b89e));
+      pz.rotation.x = -Math.PI / 2; pz.position.set(0, 0.03, -2); pz.receiveShadow = true; fit(pz); this.group.add(pz);
     }
     if (plan.roads === 'ring') {
-      const rr = new THREE.Mesh(new THREE.RingGeometry(plan.ringR - 9, plan.ringR - 5, 64), stoneMaterial(204, 0xb0a690));
-      rr.rotation.x = -Math.PI / 2; rr.position.set(0, 0.026, -2); rr.receiveShadow = true; this.group.add(rr);
+      const rr = new THREE.Mesh(new THREE.RingGeometry(plan.ringR - 9, plan.ringR - 5, 64), pave(0xb0a690));
+      rr.rotation.x = -Math.PI / 2; rr.position.set(0, 0.026, -2); rr.receiveShadow = true; fit(rr); this.group.add(rr);
     }
     if (plan.roads === 'avenue') strip(0, -14, 5, 50);
     // 戸口から広場へ向かう小径
@@ -352,7 +356,9 @@ export class Town {
     } else if (kind === 'bigtree') {
       const bark = patternMaterial('bark', 0x4a3a2c, 1.0), leaf = fleshMaterial(0x4a8a44);
       add(new THREE.CylinderGeometry(1.0, 1.7, 9, 12), bark, -10, 4.5, -15);
-      [[0, 11, 0, 6], [3.5, 9.5, 1, 4.4], [-3.5, 9.8, -1, 4.6], [0, 13.5, 0, 3.6]].forEach(([dx, y, dz, r]) => { const c = add(new THREE.SphereGeometry(r, 16, 12), leaf, -10 + dx, y, -15 + dz); c.castShadow = true; });
+      const crown = [[0, 11, 0, 6], [3.5, 9.5, 1, 4.4], [-3.5, 9.8, -1, 4.6], [0, 13.5, 0, 3.6]];
+      if (LOOK.anime) G.add(foliage(crown.map(([dx, y, dz, r]) => ({ x: -10 + dx, y, z: -15 + dz, r: r * 0.85, color: 0x4aa048, n: 40 }))));
+      else crown.forEach(([dx, y, dz, r]) => { const c = add(new THREE.SphereGeometry(r, 16, 12), leaf, -10 + dx, y, -15 + dz); c.castShadow = true; });
       solid(-10, -15, 3.4, 3.4);
       light(-10, 6, -12, 0xa8ffb0, 1.4, 14);
     } else if (kind === 'pier') {
@@ -370,7 +376,9 @@ export class Town {
     } else if (kind === 'sakura') {
       const bark = patternMaterial('bark', 0x4a3a2c, 1.0), bl = fleshMaterial(0xf4b8c8);
       add(new THREE.CylinderGeometry(0.5, 0.8, 4.2, 10), bark, -12, 2.1, -10);
-      [[0, 5.4, 0, 3.4], [2.4, 4.8, 1, 2.4], [-2.4, 4.9, -1, 2.5]].forEach(([dx, y, dz, r]) => add(new THREE.SphereGeometry(r, 14, 10), bl, -12 + dx, y, -10 + dz));
+      const crown = [[0, 5.4, 0, 3.4], [2.4, 4.8, 1, 2.4], [-2.4, 4.9, -1, 2.5]];
+      if (LOOK.anime) G.add(foliage(crown.map(([dx, y, dz, r]) => ({ x: -12 + dx, y, z: -10 + dz, r: r * 0.85, color: 0xf49ab8, n: 34 }))));
+      else crown.forEach(([dx, y, dz, r]) => add(new THREE.SphereGeometry(r, 14, 10), bl, -12 + dx, y, -10 + dz));
       solid(-12, -10, 1.6, 1.6);
     } else if (kind === 'bonfire') {
       for (let i = 0; i < 6; i++) { const a = i * 1.047, lg = add(new THREE.CylinderGeometry(0.16, 0.16, 2.2, 6), wood, Math.cos(a) * 0.5, 0.5, 4 + Math.sin(a) * 0.5); lg.rotation.z = Math.cos(a) * 0.9; lg.rotation.x = Math.sin(a) * 0.9; }

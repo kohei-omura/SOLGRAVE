@@ -22,6 +22,7 @@ import { legendOf } from './legend.js';
 import { Guild } from './guild.js';
 import { GuildUI } from './guildui.js';
 import { TravelFx } from './travelfx.js';
+import { Motes, skyPalette, SUN } from './anime.js';
 import { REGION, MODE_NAME } from './atlas.js';
 import { CHARACTERS, CHAR, charOf, RANKS, RANK_NAME, RANK_FOR_RARE, rankIndex } from './roster.js';
 import { Town, talkTo } from './town.js';
@@ -42,6 +43,8 @@ class Game {
     this.cfg = Config.load();
     // 画質は一度だけ「高」へ引き上げる（あとで設定から下げられる）
     if (!this.cfg.q2) { this.cfg.quality = 'high'; this.cfg.q2 = true; Config.save(this.cfg); }
+    // 描き方は一度だけ「アニメ調」へ切り替える（あとで設定から戻せる）
+    if (!this.cfg.s2) { this.cfg.style = 'anime'; this.cfg.s2 = true; Config.save(this.cfg); }
     this.phase = Phase.TITLE;
     this.input = { mx: 0, mz: 0, ax: 0, az: 0, fire: false, charge: false, dash: false };
     this.keys = {};
@@ -99,6 +102,13 @@ class Game {
     this.pile.hostile = this.hostile;
     this.pile.onDark = () => { this.audio.sfx('bad'); UI.toast('主が照射機を黒ずませた！　紫に翳った機を撃て', 2600); };
     this.slash = new SlashFX(this.gfx.scene);
+    this.motes = this.cfg.style === 'anime' ? new Motes(this.gfx.scene) : null;
+    // 当たりの閃き：同じ瞬間に重なりすぎないよう間を置く。倒した時は大きく、画面もわずかに揺らす
+    this.enemies.fx = (e, y, dead) => {
+      const t = performance.now();
+      if (dead) { this.slash.burst(e.p.x, y, e.p.z, e.elite ? 5 : 2.6, e.elite ? 0xffd060 : this.fxColor(), e.elite ? 0.55 : 0.36); this.impact(e.elite ? 0.5 : 0.12, e.elite ? 0.12 : 0.03); }
+      else if (t - (this._fxT || 0) > 45) { this._fxT = t; this.slash.burst(e.p.x, y, e.p.z, 1.3, this.fxColor()); }
+    };
     this.interior = new Interior(this.gfx.scene, this.particles);
     this._onKill = (e) => this.onKill(e);
 
@@ -106,7 +116,9 @@ class Game {
     this.sunLight = new THREE.DirectionalLight(0xfff0d0, 2.2);
     this.sunLight.position.set(18, 30, 12);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(768, 768);
+    const smap = this.cfg.style === 'anime' && this.cfg.quality === 'high' ? 1536 : 768;   // アニメ調は影の縁をくっきりと
+    this.sunLight.shadow.mapSize.set(smap, smap);
+    this.sunLight.shadow.bias = -0.0008; this.sunLight.shadow.normalBias = 0.06;
     this.sunLight.shadow.camera.near = 1; this.sunLight.shadow.camera.far = 90;
     this.sunLight.shadow.camera.left = -40; this.sunLight.shadow.camera.right = 40;
     this.sunLight.shadow.camera.top = 40; this.sunLight.shadow.camera.bottom = -40;
@@ -798,6 +810,7 @@ class Game {
     });
     this.world.colliders = this.interior.colliders;
     this.phase = Phase.INTERIOR;
+    if (this.motes) this.motes.set(null);
     const sp = this.interior.spawn;
     this.player.pos.copy(sp); this.player.vel.set(0, 0, 0);
     this.player.aim.set(0, 0, -1);
@@ -857,6 +870,18 @@ class Game {
     this.gfx.scene.background.setHex(skyC);
     this.gfx.scene.fog.color.setHex(dark ? 0x1a1426 : skyC);
     this.gfx.scene.environmentIntensity = dark ? 0.35 : 0.55;
+    if (this.motes) {
+      // アニメ調：日差しは暖かく強く、影は青く澄ませる。遠くは空の地平の色へ溶かす
+      const P = skyPalette(T);
+      this.motes.set(T.props || 'meadow');
+      this.sunLight.position.copy(SUN);          // 軒の影が壁を覆わない高さから射す
+      this.sunLight.color.setHex(T.props === 'demon' ? 0xff8a80 : dark ? 0xc8d4ff : T.props === 'desert' ? 0xffe0b0 : 0xffecd0);
+      this.sunLight.intensity = dark ? 2.0 : 2.9;
+      this.ambient.color.setHex(dark ? 0x8a90d8 : 0x8fb0f0); this.ambient.intensity = dark ? 1.3 : 1.15;
+      this.hemi.color.setHex(dark ? 0x8a90c0 : 0xb8dcff); this.hemi.intensity = 1.25;
+      this.gfx.scene.background.copy(P.hor); this.gfx.scene.fog.color.copy(dark ? P.mid : P.hor);
+      this.gfx.scene.environmentIntensity = 0.35;
+    }
   }
 
   /* ── 技 ───────────────────────────────── */
@@ -878,6 +903,22 @@ class Game {
     this.castSkill(sk);
     UI.shout(sk.name);
     this.audio.sfx('beam');
+  }
+
+  /** 技と斬撃の色：伝説の得物の光 → 操作する者の差し色 */
+  fxColor() {
+    const lw = this.lg && this.lg.w; if (lw && lw.glow) return lw.glow;
+    const t = charOf(this.party.leader).tint; if (!t) return 0xffc860;
+    if (this._fxC && this._fxC.id === this.party.leader) return this._fxC.hex;
+    const c = new THREE.Color(t.accent || 0xffc860), h = {}; c.getHSL(h); c.setHSL(h.h, Math.min(1, h.s * 1.2 + 0.1), Math.max(0.62, h.l));
+    this._fxC = { id: this.party.leader, hex: c.getHex() };
+    return this._fxC.hex;
+  }
+  /** 手応え：画面の揺れと、ほんの一瞬の間（動きを減らす設定では揺らさない） */
+  impact(shake, stop) {
+    if (this._calm == null) this._calm = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (!this._calm) this._shake = Math.min(0.6, Math.max(this._shake || 0, shake));
+    this._stop = Math.max(this._stop || 0, stop || 0);
   }
 
   /** 技の消費：霊力の器より大きい技でも必ず撃てるよう、器の9割を上限にする */
@@ -1045,6 +1086,11 @@ class Game {
     if (help) dir = new THREE.Vector3(help.x, help.y, help.z);
     const h = this.party.hero;
     const dmg = 4 * h.matkMul * (this.solar.active ? SOLAR_DMG_MUL : 1);
+    // 技の見せ場：足元の陣と閃き。効き目ごとに形を足す
+    const fc = this.fxColor(), yaw = Math.atan2(P.aim.x, P.aim.z);
+    this.slash.circle(P.pos, 2.6, fc, 0.9);
+    this.slash.burst(P.pos.x, 1.3, P.pos.z, 2.4, fc, 0.35);
+    this.impact(0.14, 0);
     if (e.shotgun) {
       for (let i = 0; i < e.shotgun; i++) {
         const a = (i - (e.shotgun - 1) / 2) * 0.16;
@@ -1054,10 +1100,14 @@ class Game {
     } else if (e.lance) {
       this.bullets.fire(from, P.aim, { speed: 60, life: 1.6, pierce: true, dmg: dmg * 3.2, r: 0.8 });
       this.particles.emit(from, 26, { color: [1, 0.95, 0.7], size: 4.4, up: 0.6 });
+      this.slash.line(P.pos, yaw, 18, 2.6, fc); this.impact(0.3, 0.05);
     } else if (e.slash || e.nova) {
       const r = e.slash || e.nova;
       this.enemies.burnNear(P.pos.x, P.pos.z, r, this._onKill);
       this.particles.emit(P.pos, 24, { color: [1, 0.9, 0.5], size: 3.6, up: 2.2, yOff: 0.8 });
+      this.slash.arc(P.pos, yaw, r, Math.PI, fc, false, 1.0); this.slash.arc(P.pos, yaw + Math.PI, r * 0.85, Math.PI, fc, true, 1.4);
+      this.slash.ring(P.pos, r * 1.1, fc); if (e.nova) this.slash.pillar(P.pos, r * 0.45, 7, fc, 0.7);
+      this.impact(0.34, 0.06);
     } else if (e.orb) {
       this.bullets.fire(from, P.aim, { speed: 20, life: 2.4, dmg: dmg * 1.4, r: 0.5 });
     } else if (e.rush || e.blink) {
@@ -1066,11 +1116,12 @@ class Game {
       this.enemies.burnNear(P.pos.x, P.pos.z, 3.4, this._onKill);
       P.invuln = Math.max(P.invuln, 0.5);
       this.particles.emit(P.pos, 20, { color: [1, 0.85, 0.4], size: 3.4, up: 1.6 });
+      this.slash.line(new THREE.Vector3(P.pos.x - P.aim.x * 5.5, 0, P.pos.z - P.aim.z * 5.5), yaw, 6.5, 2.2, fc); this.slash.ring(P.pos, 3.4, fc); this.impact(0.26, 0.04);
     } else if (e.shield) {
-      P.wardT = e.shield; P.wardCut = 0.5;
+      P.wardT = e.shield; P.wardCut = 0.5; this.slash.pillar(P.pos, 1.5, 4, fc, 1.0);
       this.particles.emit(P.pos, 18, { color: [1, 0.95, 0.75], size: 3, up: 1.4 });
     } else if (e.rally) {
-      P.wardT = 8; P.wardCut = 0.4;
+      P.wardT = 8; P.wardCut = 0.4; this.slash.pillar(P.pos, 1.6, 6, fc, 1.1); this.slash.pillar(this.miko.pos, 1.3, 6, 0xffd0e8, 1.1);
       this.miko.mp = this.miko.maxMp;
       this.miko.stagger = 0;
       UI.toast('日和の霊力が満ちた');
@@ -1081,6 +1132,7 @@ class Game {
       const t = P.pos.clone().addScaledVector(P.aim, 6);
       this.enemies.burnNear(t.x, t.z, 5, this._onKill);
       this.particles.emit(t, 40, { color: [1, 0.98, 0.85], size: 5, up: -4, yOff: 9, life: 1.4 });
+      this.slash.circle(t, 5, fc, 1.1); this.slash.pillar(t, 2.6, 16, fc, 1.0); this.slash.pillar(t, 1.3, 20, 0xffffff, 0.7); this.slash.ring(t, 6, fc); this.impact(0.5, 0.08);
     }
   }
 
@@ -1678,6 +1730,7 @@ class Game {
     this.gfx.scene.background.setHex(B.fog);
     this.gfx.scene.fog.color.setHex(B.fog);
     this.gfx.scene.environmentIntensity = 0.3;
+    if (this.motes) { this.motes.set('under', B.torch); this.ambient.color.setHex(0xa4b4dc); this.ambient.intensity = 3.7; this.hemi.intensity = 3.0; this.sunLight.color.setHex(0xffffff); this.sunLight.position.set(18, 30, 12); }
     this.enemies.clear();
     this.hostile.clear();
     this.enemies.setFloor(this.floor);
@@ -1890,6 +1943,8 @@ class Game {
 
     const fps = this.gfx.watchPerf(dt);
     UI.fps(fps);
+    // 手応えの間：重い一撃の瞬間だけ、時の流れを絞る
+    if (this._stop > 0) { this._stop -= dt; dt *= 0.08; }
 
     // キーボード
     if (this.phase !== Phase.TITLE && this.phase !== Phase.RESULT) {
@@ -1961,10 +2016,18 @@ class Game {
       this._camK = (this._camK == null ? k : this._camK + (k - this._camK) * (k < this._camK ? 0.5 : 0.08));
       camTarget.set(ox + dx * this._camK, oy + dy * this._camK, oz + dz * this._camK);
     }
+    if (this._shkV) { this.gfx.camera.position.sub(this._shkV); this._shkV = null; }
     if (this._snapCam) { this.gfx.camera.position.copy(camTarget); this._snapCam = false; }   // 場面が変わったら一息に
     else this.gfx.camera.position.lerp(camTarget, 1 - Math.pow(0.0015, dt));
     const zk = Math.max(0, Math.min(1, (0.8 - (this.zoom || 1)) / 0.5));   // 寄るほど顔の高さを見る
     this.gfx.camera.lookAt(p.x, p.y + 1.4 + zk * 0.2, p.z);
+
+    if (this._shake > 0.004) {
+      const k = this._shake; this._shake *= Math.pow(0.0012, dt);
+      this._shkV = new THREE.Vector3(Math.sin(now * 71) * k * 0.5, Math.sin(now * 93 + 1) * k * 0.6, Math.sin(now * 83 + 2) * k * 0.5);
+      this.gfx.camera.position.add(this._shkV);
+    }
+    if (this.motes) this.motes.update(p, this.gfx.renderer.domElement.height);
 
     // 見取り図
     // 見取り図は、地下にいる間ずっと更新する
@@ -2667,7 +2730,8 @@ class Game {
       const reach = (opts.range || WW.range);
       this.bullets.fire(new THREE.Vector3(P.pos.x, 1.3, P.pos.z), dir, { probe: true, speed: 70, life: reach / 70, r: 0.6, dmg: 0 });
       // 見た目
-      const col = crit ? 0xffe070 : (this.solar.active ? 0xffc040 : 0xfff0c0);
+      const col = crit ? 0xffe070 : (this.solar.active ? 0xffc040 : this.fxColor());
+      if (hits.length) this.impact(crit || charged ? 0.26 : 0.08, crit || charged ? 0.05 : 0.02);
       if (charged) {
         this.slash.arc(P.pos, yaw, reach, Math.PI, col, false, 1.1);
         this.slash.ring(P.pos, reach, col);
