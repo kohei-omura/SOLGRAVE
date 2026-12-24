@@ -9,7 +9,7 @@ const syntax = async () => { const bad = [], L = fs.readdirSync(JS).filter(f => 
   const sw = fs.readFileSync(path.join(JS, '..', 'sw.js'), 'utf8'); L.forEach(f => { if (!sw.includes("'./js/" + f + "'")) bad.push('sw.js の一覧に無い：' + f); });
   return { info: L.length + 'ファイル', bad }; };
 const T = [['文法と配布一覧', syntax], [smoke.name + ' アニメ調', () => smoke.default()], [smoke.name + ' 写実', () => smoke.default({ style: 'real' })], [smoke.name + ' 縦画面・高画質', () => smoke.default({ quality: 'high', w: 375, h: 700 })],
-  [play.name, () => play.default(5)], [robust.name, robust.default], [budget.name, budget.default], [props.name, props.default]];
+  [play.name, () => play.default(5)], ['百層の結末', () => play.default(100)], [robust.name, robust.default], [budget.name, budget.default], [props.name, props.default]];
 const want = process.argv.slice(2), jobs = T.filter(([n]) => !want.length || want.some(w => n.includes(w)));
 vendor(); let ng = 0; const t0 = Date.now();
 await Promise.all([0, 1, 2].map(async () => { while (jobs.length) { const [n, f] = jobs.shift(), t = Date.now(); let r; try { r = await f(); } catch (e) { r = { info: '', bad: [String(e.stack || e).slice(0, 500)] }; } if (r.bad.length) ng++; console.log((r.bad.length ? '✗ ' : '✓ ') + n + '　' + r.info + '　' + Math.round((Date.now() - t) / 1000) + '秒'); r.bad.forEach(b => console.log('    ' + b)); } }));
