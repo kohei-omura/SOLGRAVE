@@ -1,7 +1,7 @@
 /* SOLGRAVE ── Service Worker
    自前資産は Cache First、CDN(three.js)は Stale-While-Revalidate */
-const CACHE = 'solgrave-v58';
-const CDN = 'solgrave-cdn-v58';
+const CACHE = 'solgrave-v59';
+const CDN = 'solgrave-cdn-v59';
 /* 人物の模型（VRM、1体数MB）は版を上げても消さない。模型を差し替えた時だけ、この名前を上げる */
 const MODELS = 'solgrave-models-v1';
 /* 置き方が「フォルダ分け」でも「直下まとめ」でも動くよう、
@@ -15,6 +15,7 @@ const ASSETS = [
   './js/audio.js',
   './js/boss.js',
   './js/coffin.js',
+  './js/ending.js',
   './js/enemy.js',
   './js/gfx.js',
   './js/jobs.js',
