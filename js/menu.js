@@ -138,6 +138,8 @@ export class Menu {
 
   _swapModel() {
     if (!this._built) return;
+    // 前に見せていた姿の、陣中帳のために作った材質を片付ける
+    this.holder.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m && m.userData && m.userData.portrait) m.dispose(); }); });
     while (this.holder.children.length) this.holder.remove(this.holder.children[0]);
     const mk = this.makers[this.who];
     if (mk) {

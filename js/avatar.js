@@ -134,6 +134,25 @@ export async function loadCharacterRig(def, height) {
   return rig;
 }
 
+/**
+ * 使わなくなった模型を、形・材質・衣装の絵まで残らず手放す。
+ * 絵は一人あたり数十枚あり、残すと仲間を入れ替えるたびに記憶が膨らんで、端末が画面ごと落ちる。
+ * @param live いま使っている模型の一覧（同じ絵を分け合っている間は捨てない）
+ */
+export function releaseRig(rig, live) {
+  if (!rig || rig._gone) return;
+  rig._gone = true;
+  const shared = rig.texKey && (live || []).some(r => r && r !== rig && r.texKey === rig.texKey), tex = new Set();
+  rig.root.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.geometry) o.geometry.dispose();
+    [].concat(o.material).forEach(m => { if (!m) return; Object.keys(m).concat(MTOON_SLOTS).forEach(k => { if (m[k] && m[k].isTexture) tex.add(m[k]); }); m.dispose(); });
+  });
+  if (shared) return;
+  if (rig.texKey) [..._TEX.keys()].forEach(k => { if (k.indexOf(rig.texKey + '|') === 0) { tex.add(_TEX.get(k)); _TEX.delete(k); } });
+  tex.forEach(t => { t.dispose(); const img = t.image; if (img && img.close) img.close(); });
+}
+
 export async function buildRig(buf, height, flip, name, texKey) {
   const { GLTFLoader, SK, VRM } = await libs();
   const loader = new GLTFLoader();
@@ -507,7 +526,7 @@ export class AvatarRig {
     // 陣中帳は別の描画装置・別の灯りで描く。トゥーン材質（MToon）は灯りの情報を材質側に持つため、
     // 本編と同じ材質を使い回すと灯りの数が食い違って描けなくなる。陣中帳には複製を渡す（絵は共有）
     const dup = new Map();
-    const one = m => { if (!m || !m.isShaderMaterial) return m; if (!dup.has(m)) { const n = m.clone(); delete n.userData.__base; delete n.userData.__soft; if (n.isMToonMaterial) softenMToon(n, 0.34); dup.set(m, n); } return dup.get(m); };
+    const one = m => { if (!m || !m.isShaderMaterial) return m; if (!dup.has(m)) { const n = m.clone(); delete n.userData.__base; delete n.userData.__soft; n.userData.portrait = true; if (n.isMToonMaterial) softenMToon(n, 0.34); dup.set(m, n); } return dup.get(m); };
     c.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(one) : one(o.material); });
     g.add(c);
     return g;

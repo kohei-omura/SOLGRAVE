@@ -11,7 +11,7 @@ import { Enemies, Bullets, Particles, EnemyKind, Hostile, specOf } from './enemy
 import { WEAPONS, WEAPON_ORDER, GUN_STANCES, STANCE_ORDER, SlashFX, inShape } from './weapons.js';
 import { Interior } from './interior.js';
 import { ELITES } from './forms.js';
-import { ModelStore, loadAvatar, loadCharacterRig, setAvatarStyle } from './avatar.js';
+import { ModelStore, loadAvatar, loadCharacterRig, setAvatarStyle, releaseRig } from './avatar.js';
 import { Boss } from './boss.js';
 import { Coffin } from './coffin.js';
 import { Purifier, Step } from './purifier.js';
@@ -1126,7 +1126,7 @@ class Game {
       P.wardT = 8; P.wardCut = 0.4; this.slash.pillar(P.pos, 1.6, 6, fc, 1.1); this.slash.pillar(this.miko.pos, 1.3, 6, 0xffd0e8, 1.1);
       this.miko.mp = this.miko.maxMp;
       this.miko.stagger = 0;
-      UI.toast('日和の霊力が満ちた');
+      UI.toast(charOf(this.party.companion).name + 'の霊力が満ちた');
     } else if (e.decoy) {
       this.enemies.pushAway(P.pos.x, P.pos.z, 7, 2.2);
       P.invuln = Math.max(P.invuln, 1.2);
@@ -1266,7 +1266,8 @@ class Game {
     if (this.gfx) this.gfx.rescanLights();
   }
   _disposeRig(rig) {
-    try { rig.root.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); }); } catch (e) {}
+    const live = Object.values(this._rigs || {}).filter(r => r && r !== rig);
+    releaseRig(rig, live);
   }
   /** 操作する者と供を入れ替える（日和で戦う等） */
   async swapLeader() {
@@ -1524,7 +1525,10 @@ class Game {
   /** 保存してあるモデル（または models/ に置いた物）を読み込む */
   /** 模型を入れ替えた時：読み直す（主人公＝sun、日和＝hiyori の模型も、人ごとの模型も） */
   async loadAvatars(only) {
-    this._rigs = {};
+    // 前の模型を絵ごと手放してから読み直す（残すと、差し替えた模型に前の服の絵が貼られてしまう）
+    this.player.useAvatar(null); this.miko.useAvatar(null);
+    const old = Object.values(this._rigs || {}); this._rigs = {};
+    old.forEach(r => releaseRig(r, []));
     await this.loadPartyModels();
     ['hero', 'heroine'].forEach(key => {
       const st = document.getElementById('mdl-' + key + '-st');
