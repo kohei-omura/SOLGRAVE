@@ -3,7 +3,7 @@
      歩兵ゾンビ／走行ゾンビ／盾持ち／飛行コウモリ
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { fleshMaterial, metalMaterial, glowMaterial } from './gfx.js';
+import { fleshMaterial, metalMaterial, glowMaterial , LOOK } from './gfx.js';
 import { buildElite, ELITES } from './forms.js';
 import { inShape } from './weapons.js';
 import { buildBestiary, enemyMaterial } from './bestiary.js';
@@ -331,12 +331,15 @@ export class Particles {
     g.setAttribute('aColor', new THREE.BufferAttribute(this.col, 3));
     const m = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-      uniforms: {},
+      uniforms: {}, defines: LOOK.anime ? { SPARK: 1 } : {},
       vertexShader: `
         attribute float aSize; attribute vec3 aColor; varying vec3 vC;
         void main(){ vC=aColor;
           vec4 mv = modelViewMatrix * vec4(position,1.0);
           gl_PointSize = min(aSize * (130.0 / -mv.z), 26.0);
+          #ifdef SPARK
+            gl_PointSize *= 0.55;                 // アニメ調：綿のような塊ではなく、小さく澄んだ火花に
+          #endif
           gl_Position = projectionMatrix * mv; }
       `,
       fragmentShader: `
@@ -345,7 +348,12 @@ export class Particles {
           vec2 d = gl_PointCoord - 0.5;
           float a = smoothstep(0.5, 0.05, length(d));
           if(a<0.01) discard;
+          #ifdef SPARK
+            vec2 q = abs(d); a = smoothstep(0.5, 0.0, length(d)) * 0.35 + smoothstep(0.03, 0.0, q.x * q.y * 1.6 + length(d) * 0.05 - 0.004);
+            gl_FragColor = vec4(vC * 1.15, min(a, 1.0) * smoothstep(0.5, 0.36, length(d)));
+          #else
           gl_FragColor = vec4(vC, a * 0.6 + smoothstep(0.16, 0.06, length(d)) * 0.4);
+          #endif
         }
       `
     });

@@ -1,7 +1,7 @@
 /* SOLGRAVE ── Service Worker
    自前資産は Cache First、CDN(three.js)は Stale-While-Revalidate */
-const CACHE = 'solgrave-v56';
-const CDN = 'solgrave-cdn-v56';
+const CACHE = 'solgrave-v57';
+const CDN = 'solgrave-cdn-v57';
 /* 人物の模型（VRM、1体数MB）は版を上げても消さない。模型を差し替えた時だけ、この名前を上げる */
 const MODELS = 'solgrave-models-v1';
 /* 置き方が「フォルダ分け」でも「直下まとめ」でも動くよう、
@@ -95,7 +95,11 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks =>
     Promise.all(ks.map(k => (k === CACHE || k === CDN || k === MODELS) ? null : caches.delete(k)))
-  ).then(() => self.clients.claim()));
+  ).then(async () => {
+    // 主人公と日和の模型は、同じ見た目のまま軽い物へ差し替えた。端末に残る重い版を一度だけ捨てて取り直す
+    const c = await caches.open(MODELS), mark = './models/.slim-1';
+    if (!(await c.match(mark))) { await c.delete('./models/hero.vrm'); await c.delete('./models/heroine.vrm'); await c.put(mark, new Response('1')); }
+  }).catch(() => {}).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
   const req = e.request;

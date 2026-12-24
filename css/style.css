@@ -801,3 +801,5 @@ input,select{accent-color:var(--kin)}
 @media (orientation:landscape) and (max-height:430px){
   .at-map{height:max(190px,calc(100vh - 175px))}
 }
+/* 主の名：暗い場面でも読める明るさに */
+.boss-name{color:#ffb3b0;text-shadow:0 0 10px rgba(179,66,74,.9),0 1px 3px #000}
