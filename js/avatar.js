@@ -158,6 +158,8 @@ export async function buildRig(buf, height, flip, name, texKey) {
  * 点光源は向きに応じて和らげ、平行光（日差し・照明）は dirK 倍に抑える。MToon自身の下ごしらえは先に走らせる。
  */
 function softenMToon(m, dirK) {
+  // 透明を抜く値は本来、毎フレームの更新で渡される。更新しない陣中帳でも黒く残らないよう、ここで渡す
+  if (m.uniforms && m.uniforms.alphaTest) { m.uniforms.alphaTest.value = m.alphaTest; m.uniformsNeedUpdate = true; }
   if (m.userData.__soft === dirK) return;
   m.userData.__soft = dirK;
   // MToon は下ごしらえ（版の印など）を材質そのものに持つ。最初の一度だけ控えておき、上に重ねる
