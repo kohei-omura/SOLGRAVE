@@ -885,3 +885,19 @@ input,select{accent-color:var(--kin)}
 #title.dawned{background:linear-gradient(180deg,#141a34 0%,#3a2a4a 45%,#8a3f48 78%,#d98a48 100%)}
 #title.dawned .logo-sub{color:#ffe3a0}
 #title.dawned .title-note,#title.dawned .title-note b{color:#fff4d8;text-shadow:0 1px 4px rgba(40,10,10,.8)}
+
+/* ══ 引き継ぎ（入れ直し） ══ */
+.mv-b{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.mv-b .btn{min-height:40px;padding:0 14px;font-size:12.5px;flex:1 1 auto}
+.mv-steps{margin:8px 0 0;padding-left:1.6em;font-size:12px;line-height:1.9;color:var(--ink)}
+.mv-ta{width:100%;box-sizing:border-box;margin-top:8px;border-radius:10px;border:1px solid var(--line);background:#0c1018;color:var(--ink);font-size:16px;padding:8px;resize:none;user-select:text;-webkit-user-select:text}
+.mv-bar:empty{display:none}
+.mv-bar{position:fixed;z-index:2;left:calc(env(safe-area-inset-left) + 14px);bottom:calc(env(safe-area-inset-bottom) + 14px);width:min(248px,calc(50vw - 172px));
+  padding:12px 14px;border-radius:14px;text-align:left;background:linear-gradient(180deg,rgba(22,26,38,.94),rgba(12,14,22,.96));border:1px solid rgba(201,162,39,.4);box-shadow:0 10px 30px rgba(0,0,0,.45)}
+.mv-t{font-size:13px;color:var(--kin);letter-spacing:.04em}
+.mv-d{font-size:11px;line-height:1.7;color:var(--mut);margin-top:4px}
+.mv-bar .btn{border-radius:999px;min-height:38px;font-size:12px;letter-spacing:.04em;padding:0 10px}
+@media (max-width:760px) and (orientation:portrait){.mv-bar{position:static;width:min(320px,86vw);box-sizing:border-box;margin:10px auto 0}}
+@media (max-width:760px) and (orientation:landscape){.mv-bar{left:calc(env(safe-area-inset-left) + 8px);width:calc(50vw - 172px);min-width:150px;box-sizing:border-box;padding:10px}.mv-bar .mv-d{display:none}.mv-bar .btn{flex-basis:100%}}
+.mv-bar .btn-fill{border-color:rgba(255,190,190,.28);background:linear-gradient(180deg,#c9525a,#8f2a33)}
+.mv-bar .btn-line{color:var(--ink);border-color:rgba(255,255,255,.18)}

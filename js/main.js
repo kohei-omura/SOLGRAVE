@@ -32,6 +32,7 @@ import { Menu } from './menu.js';
 import { UI } from './ui.js';
 import { Save, Config } from './save.js';
 import { playEnding } from './ending.js';
+import { Move } from './move.js';
 import { Audio, Voice, LINES } from './audio.js';
 
 const Phase = {
@@ -1424,7 +1425,10 @@ class Game {
     });
 
     on('btn-start', () => { this.audio.unlock(); this.voice.unlock(); this.startRun(); });
-    on('btn-config', () => { this.syncConfigUI(); UI.show('config'); });
+    on('btn-config', () => { this.syncConfigUI(); Move.prepare(); UI.show('config'); });
+    on('mv-copy', () => { this.saveProgress(); if (this.guild) this.guild.save(); Party.save(this.party); Move.copy(); });
+    on('mv-paste', () => Move.paste('mv-ta'));
+    Move.renderBar('movebar');
     on('btn-menu-title', () => { this.menu.hasKey = this.hasKey; this.menu.show('hero'); });
     on('menu-close', () => { this.menu.hide(); Party.save(this.party); });
     document.querySelectorAll('.menu-page').forEach(b => {
