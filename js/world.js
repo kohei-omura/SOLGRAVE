@@ -3,6 +3,7 @@
      部屋5〜8＋通路。天窓（シャフト）でのみ陽力を補給できる
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV, LOOK, toneColor, mergeStatic } from './gfx.js';
 import { CLOCK, animeSky, animeRidges, foliage, flowers, rayMaterial, poolMaterial, sigilMaterial } from './anime.js';
 import { biomeOf } from './biomes.js';
@@ -12,12 +13,6 @@ const T = 1.0;   // 壁の厚み
 
 /* 小物の形（一度だけ作り、使い回す） */
 const _pM = new THREE.Matrix4(), _pR = new THREE.Matrix4();
-const _flatC = new WeakMap();          // 面ごとにほどいた形の控え（同じ形は一度だけほどく）
-function _flat(geo) {
-  if (!geo.index) return geo;
-  let f = _flatC.get(geo); if (!f) _flatC.set(geo, f = geo.toNonIndexed());
-  return f;
-}
 /** 置いた後の小物の外箱（隠し部屋の開口をふさぐ物を退けるのに使う） */
 function _propBox({ geo, x, y, z, m }) {
   const P = geo.attributes.position, b = new THREE.Box3(), v = new THREE.Vector3();
@@ -52,7 +47,7 @@ function _propGeos() {
     g.flute.computeVertexNormals(); }
   // 岩と葉むら：球を揺らして不揃いに
   const lumpy = (geo, amt, seed, smooth) => {
-    const p = geo.attributes.position; let s = seed;
+    let p = geo.attributes.position, s = seed;
     const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     const map = new Map();
     for (let i = 0; i < p.count; i++) {
@@ -60,9 +55,13 @@ function _propGeos() {
       let k = map.get(key); if (k == null) { k = 1 + (r() - 0.5) * amt; map.set(key, k); }
       p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * (p.getY(i) < 0 ? 0.7 : 1), p.getZ(i) * k);
     }
+    if (smooth) {   // 葉叢はなめらかなので、面どうしで頂点を分け合える形にする（記憶が約1/4）
+      geo.deleteAttribute('normal'); geo.deleteAttribute('uv'); geo = mergeVertices(geo, 1e-3);
+    }
     geo.computeVertexNormals();
     if (smooth) {   // 葉叢は丸みのある陰に（面ごとの角を消す）
-      const n = geo.attributes.normal, v = new THREE.Vector3();
+      p = geo.attributes.position; const n = geo.attributes.normal, v = new THREE.Vector3();
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(p.count * 2), 2));
       for (let i = 0; i < p.count; i++) { v.set(p.getX(i), p.getY(i) * 1.2, p.getZ(i)).normalize(); n.setXYZ(i, n.getX(i) * 0.35 + v.x * 0.65, n.getY(i) * 0.35 + v.y * 0.65, n.getZ(i) * 0.35 + v.z * 0.65); }
     }
     return geo;
@@ -166,14 +165,14 @@ export class World {
     const L = geo.userData && geo.userData.lod;
     if (L) { const thin = geo.type === 'CylinderGeometry', size = sc == null ? 1 : k || (thin ? Math.max(sc[0], sc[2]) : Math.max(sc[0], sc[1], sc[2])); for (const [m, g] of L) if (size <= m) { geo = g; break; } }
     const e = _pM.elements;
-    arr.push({ geo: _flat(geo), x, y, z, m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
+    arr.push({ geo, x, y, z, m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
   }
   _flushGeos() {
     if (!this._geos) return;
     // 広い場面では区画（36m四方）ごとに分け、画面の外の区画を描かずに済ませる。少ない材質は分けない（呼び出しを増やさない）
     const jobs = [];
     this._geos.forEach((all, mat) => {
-      let n = 0; for (const g of all) n += g.geo.attributes.position.count;
+      let n = 0; for (const g of all) n += (g.geo.index || g.geo.attributes.position).count;
       if (n < 30000) { jobs.push([all, mat]); return; }
       const cells = new Map();
       for (const g of all) { const c = Math.floor(g.x / 36) + ',' + Math.floor(g.z / 36); let a = cells.get(c); if (!a) cells.set(c, a = []); a.push(g); }
@@ -181,10 +180,12 @@ export class World {
     });
     jobs.forEach(([arr, mat]) => {
       if (!arr.length) return;
-      let total = 0;
-      for (const g of arr) total += g.geo.attributes.position.count;
+      // 隣り合う面で頂点を分け合ったまま（番号付きで）まとめる。面ごとにほどくより、記憶が半分以下で済む
+      let total = 0, faces = 0;
+      for (const g of arr) { total += g.geo.attributes.position.count; faces += (g.geo.index || g.geo.attributes.position).count; }
       const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2);
-      let o = 0;
+      const idx = total > 65535 ? new Uint32Array(faces) : new Uint16Array(faces);
+      let o = 0, io = 0;
       for (const { geo, x, y, z, m } of arr) {
         const P = geo.attributes.position.array, N = geo.attributes.normal && geo.attributes.normal.array, U = geo.attributes.uv && geo.attributes.uv.array, n = geo.attributes.position.count;
         const [a, b, c, d, e, f, g, h, i] = m;
@@ -201,12 +202,14 @@ export class World {
           }
         }
         if (U) uv.set(U, o * 2);
+        if (geo.index) { const X = geo.index.array; for (let q = 0; q < X.length; q++) idx[io++] = X[q] + o; } else for (let q = 0; q < n; q++) idx[io++] = q + o;
         o += n;
       }
       const out = new THREE.BufferGeometry();
       out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      out.setIndex(new THREE.BufferAttribute(idx, 1));
       if (mat.userData && mat.userData.worldUV) worldUV(out, mat.userData.worldUV);
       const mesh = new THREE.Mesh(out, mat);
       mesh.castShadow = false; mesh.receiveShadow = true;
