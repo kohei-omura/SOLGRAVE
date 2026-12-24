@@ -11,6 +11,22 @@ const WALL_H = 6.5;      // 天井を高く
 const T = 1.0;   // 壁の厚み
 
 /* 小物の形（一度だけ作り、使い回す） */
+const _pM = new THREE.Matrix4(), _pR = new THREE.Matrix4();
+const _flatC = new WeakMap();          // 面ごとにほどいた形の控え（同じ形は一度だけほどく）
+function _flat(geo) {
+  if (!geo.index) return geo;
+  let f = _flatC.get(geo); if (!f) _flatC.set(geo, f = geo.toNonIndexed());
+  return f;
+}
+/** 置いた後の小物の外箱（隠し部屋の開口をふさぐ物を退けるのに使う） */
+function _propBox({ geo, x, y, z, m }) {
+  const P = geo.attributes.position, b = new THREE.Box3(), v = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    const a = P.getX(i), c = P.getY(i), d = P.getZ(i);
+    b.expandByPoint(v.set(m[0] * a + m[3] * c + m[6] * d + x, m[1] * a + m[4] * c + m[7] * d + y, m[2] * a + m[5] * c + m[8] * d + z));
+  }
+  return b;
+}
 function _propGeos() {
   const g = {
     box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14),
@@ -53,6 +69,16 @@ function _propGeos() {
   };
   g.rock = lumpy(new THREE.IcosahedronGeometry(0.5, 2), 0.35, 11);
   g.leaf = lumpy(new THREE.IcosahedronGeometry(0.5, 2), 0.35, 23, true);
+  // 小さく置く時に使う、粗い形 [この大きさ以下なら, 形]。画面では数〜数十画素なので見分けはつかない
+  const S = (w, h) => new THREE.SphereGeometry(0.5, w, h), T = (a, b) => new THREE.TorusGeometry(0.5, 0.08, a, b), D = (w, h) => new THREE.SphereGeometry(0.5, w, h, 0, Math.PI * 2, 0, Math.PI / 2);
+  g.sph.userData.lod = [[0.14, S(6, 4)], [0.35, S(8, 6)], [0.9, S(12, 8)]];
+  g.hemi.userData.lod = [[0.35, D(8, 3)], [1.1, D(12, 5)]];
+  g.tor.userData.lod = [[0.35, T(4, 10)], [0.9, T(5, 16)], [2, T(6, 22)]];
+  g.flame.userData.lod = [[0.2, S(5, 4)]];
+  g.cyl.userData.lod = [[0.18, new THREE.CylinderGeometry(0.5, 0.5, 1, 7)]];
+  g.taper.userData.lod = [[0.35, new THREE.CylinderGeometry(0.3, 0.5, 1, 6)]];
+  g.rock.userData.lod = [[0.7, lumpy(new THREE.IcosahedronGeometry(0.5, 1), 0.3, 11)]];
+  g.leaf.userData.lod = [[1.15, lumpy(new THREE.IcosahedronGeometry(0.5, 1), 0.3, 23, true)]];
   // 壺：ろくろの輪郭
   const prof = [[0, 0], [0.18, 0], [0.26, 0.08], [0.32, 0.3], [0.3, 0.5], [0.2, 0.62], [0.13, 0.7], [0.15, 0.78], [0.19, 0.8]].map(([x, y]) => new THREE.Vector2(x, y));
   g.urn = new THREE.LatheGeometry(prof, 20);
@@ -130,37 +156,61 @@ export class World {
     if (!this._geos) this._geos = new Map();
     let arr = this._geos.get(mat);
     if (!arr) { arr = []; this._geos.set(mat, arr); }
-    let g = geo.index ? geo.toNonIndexed() : geo.clone();
-    if (sc != null) { if (typeof sc === 'number') g.scale(sc, sc, sc); else g.scale(sc[0], sc[1], sc[2]); }
-    if (rx) g.rotateX(rx);
-    if (rz) g.rotateZ(rz);
-    if (ry) g.rotateY(ry);
-    g.translate(x, y, z);
-    arr.push(g);
+    // 形は複製せず、置き方（行列）だけを覚えておく。頂点の計算は、まとめる時に一度で済ませる
+    const k = typeof sc === 'number' ? sc : 0;
+    _pM.makeScale(sc == null ? 1 : k || sc[0], sc == null ? 1 : k || sc[1], sc == null ? 1 : k || sc[2]);
+    if (rx) _pM.premultiply(_pR.makeRotationX(rx));
+    if (rz) _pM.premultiply(_pR.makeRotationZ(rz));
+    if (ry) _pM.premultiply(_pR.makeRotationY(ry));
+    // 太さのある物は太さで、丸い物は大きさで粗さを選ぶ（大きい物は元の細かい形のまま）
+    const L = geo.userData && geo.userData.lod;
+    if (L) { const thin = geo.type === 'CylinderGeometry', size = sc == null ? 1 : k || (thin ? Math.max(sc[0], sc[2]) : Math.max(sc[0], sc[1], sc[2])); for (const [m, g] of L) if (size <= m) { geo = g; break; } }
+    const e = _pM.elements;
+    arr.push({ geo: _flat(geo), x, y, z, m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
   }
   _flushGeos() {
     if (!this._geos) return;
-    this._geos.forEach((arr, mat) => {
+    // 広い場面では区画（36m四方）ごとに分け、画面の外の区画を描かずに済ませる。少ない材質は分けない（呼び出しを増やさない）
+    const jobs = [];
+    this._geos.forEach((all, mat) => {
+      let n = 0; for (const g of all) n += g.geo.attributes.position.count;
+      if (n < 30000) { jobs.push([all, mat]); return; }
+      const cells = new Map();
+      for (const g of all) { const c = Math.floor(g.x / 36) + ',' + Math.floor(g.z / 36); let a = cells.get(c); if (!a) cells.set(c, a = []); a.push(g); }
+      cells.forEach(a => jobs.push([a, mat]));
+    });
+    jobs.forEach(([arr, mat]) => {
       if (!arr.length) return;
       let total = 0;
-      arr.forEach(g => { total += g.attributes.position.count; });
+      for (const g of arr) total += g.geo.attributes.position.count;
       const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2);
       let o = 0;
-      arr.forEach(g => {
-        pos.set(g.attributes.position.array, o * 3);
-        if (g.attributes.normal) nor.set(g.attributes.normal.array, o * 3);
-        if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
-        o += g.attributes.position.count;
-        g.dispose();
-      });
+      for (const { geo, x, y, z, m } of arr) {
+        const P = geo.attributes.position.array, N = geo.attributes.normal && geo.attributes.normal.array, U = geo.attributes.uv && geo.attributes.uv.array, n = geo.attributes.position.count;
+        const [a, b, c, d, e, f, g, h, i] = m;
+        // 法線は逆転置行列（余因子）で回す
+        const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = c * h - b * i, E = a * i - c * g, F = b * g - a * h, G = b * f - c * e, H = c * d - a * f, I = a * e - b * d;
+        const sg = a * A + b * B + c * C < 0 ? -1 : 1;
+        for (let q = 0, s = 0, t = o * 3; q < n; q++, s += 3, t += 3) {
+          const px = P[s], py = P[s + 1], pz = P[s + 2];
+          pos[t] = a * px + d * py + g * pz + x; pos[t + 1] = b * px + e * py + h * pz + y; pos[t + 2] = c * px + f * py + i * pz + z;
+          if (N) {
+            const u = N[s], v = N[s + 1], w = N[s + 2];
+            const nx = (A * u + D * v + G * w) * sg, ny = (B * u + E * v + H * w) * sg, nz = (C * u + F * v + I * w) * sg, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+            nor[t] = nx / l; nor[t + 1] = ny / l; nor[t + 2] = nz / l;
+          }
+        }
+        if (U) uv.set(U, o * 2);
+        o += n;
+      }
       const out = new THREE.BufferGeometry();
       out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       if (mat.userData && mat.userData.worldUV) worldUV(out, mat.userData.worldUV);
-      const m = new THREE.Mesh(out, mat);
-      m.castShadow = false; m.receiveShadow = true;
-      this.group.add(m);
+      const mesh = new THREE.Mesh(out, mat);
+      mesh.castShadow = false; mesh.receiveShadow = true;
+      this.group.add(mesh);
     });
     this._geos.clear();
   }
@@ -915,8 +965,7 @@ export class World {
       });
       if (this._geos) this._geos.forEach((arr, mat) => {
         this._geos.set(mat, arr.filter(g => {
-          if (!g.boundingBox) g.computeBoundingBox();
-          const b = g.boundingBox;
+          const b = _propBox(g);
           if (b.max.y < 0.12) return true;                     // 床の敷物などはそのまま
           return !inQ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
         }));
