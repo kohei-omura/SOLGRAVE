@@ -56,7 +56,7 @@ export class Menu {
     const cv = document.getElementById('menu-canvas');
     if (!cv) return false;
     this.renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio || 1));
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -97,7 +97,7 @@ export class Menu {
     // 自由に鑑賞する：指でなぞると回り、二本指でつまむと寄る・離れる、二度たたくと元へ。
     // （ホイールでも寄れる。たたくだけなら顔と全身を行き来する）
     this.closeUp = false;
-    this.view = { rot: 0, zoom: 1, lift: 0, user: 0 };
+    this.view = { rot: 0, zoom: 1.35, lift: 0, user: 0 };
     const pts = new Map();
     let last = null, pinch0 = 0, zoom0 = 1, moved = 0, tapT = 0;
     cv.style.touchAction = 'none';
@@ -123,7 +123,7 @@ export class Menu {
       if (pts.size === 0) {
         if (moved < 6) {
           const now = performance.now();
-          if (now - tapT < 320) { this.view = { rot: 0, zoom: 1, lift: 0, user: 0 }; this.closeUp = false; }
+          if (now - tapT < 320) { this.view = { rot: 0, zoom: 1.35, lift: 0, user: 0 }; this.closeUp = false; }
           else this.closeUp = !this.closeUp;
           tapT = now;
         }
@@ -138,6 +138,8 @@ export class Menu {
 
   _swapModel() {
     if (!this._built) return;
+    // 前に見せていた姿の、陣中帳のために作った材質を片付ける
+    this.holder.traverse(o => { if (o.isMesh) [].concat(o.material).forEach(m => { if (m && m.userData && m.userData.portrait) m.dispose(); }); });
     while (this.holder.children.length) this.holder.remove(this.holder.children[0]);
     const mk = this.makers[this.who];
     if (mk) {

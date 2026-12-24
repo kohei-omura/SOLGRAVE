@@ -303,3 +303,60 @@ export class Motes {
   }
   update(p, h) { if (!this.points.visible) return; this.mat.uniforms.uC.value.set(p.x, p.y, p.z); this.mat.uniforms.uH.value = h * 0.5; }
 }
+
+/* ── 天窓の光 ── */
+let _ray = null, _pool = null;
+/** 光の筋：縁ほど淡く、筋がゆっくり流れ、床へ向けて溶ける */
+export function rayMaterial() {
+  return _ray || (_ray = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms: { uNoise: { value: cloudNoise() }, uTime: CLOCK },
+    vertexShader: 'varying vec2 vUv; varying float vF; varying float vD; void main(){ vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vec3 n = normalize(normalMatrix * normal); vF = dot(n, normalize(-mv.xyz)); vD = -mv.z; gl_Position = projectionMatrix * mv; }',
+    fragmentShader: `
+      uniform sampler2D uNoise; uniform float uTime; varying vec2 vUv; varying float vF, vD;
+      void main(){
+        float soft = pow(abs(vF), 1.7);
+        float s = texture2D(uNoise, vec2(vUv.x * 3.0 + uTime * 0.012, 0.21)).r * 0.6 + texture2D(uNoise, vec2(vUv.x * 7.0 - uTime * 0.02, 0.63)).g * 0.4;
+        float a = soft * (0.25 + 0.95 * smoothstep(0.35, 0.75, s)) * smoothstep(0.0, 0.55, vUv.y) * smoothstep(1.0, 0.9, vUv.y) * smoothstep(1.5, 6.0, vD);
+        gl_FragColor = vec4(vec3(1.0, 0.9, 0.66), a * 0.26);
+      }`
+  }));
+}
+/** 床の光だまり：縁がゆらぐ、木漏れ日のような斑 */
+export function poolMaterial() {
+  return _pool || (_pool = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uNoise: { value: cloudNoise() }, uTime: CLOCK },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D uNoise; uniform float uTime; varying vec2 vUv;
+      void main(){
+        vec2 d = (vUv - 0.5) * 2.0; float r = length(d);
+        float n = texture2D(uNoise, d * 0.22 + uTime * 0.008).g, m = texture2D(uNoise, d * 0.35 - uTime * 0.01).g;
+        float a = smoothstep(1.0, 0.25, r + (n - 0.5) * 0.5) * (0.4 + 0.6 * smoothstep(0.35, 0.6, m)) * smoothstep(1.0, 0.9, r);
+        gl_FragColor = vec4(vec3(1.0, 0.88, 0.62), a * 0.34);
+      }`
+  }));
+}
+
+/** 床に回り続ける大きな陣（主の間） */
+export function sigilMaterial(color) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: CLOCK, uCol: { value: new THREE.Color(color) }, opacity: { value: 1 } },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform float uTime, opacity; uniform vec3 uCol; varying vec2 vUv;
+      float ln(float d, float w){ return smoothstep(w, w * 0.25, abs(d)); }
+      void main(){
+        vec2 d = (vUv - 0.5) * 2.0; float r = length(d), an = atan(d.y, d.x), L = 0.0;
+        L += ln(r - 0.96, 0.012) + ln(r - 0.9, 0.006) + ln(r - 0.64, 0.008) + ln(r - 0.6, 0.004) + ln(r - 0.3, 0.007);
+        L += step(0.5, fract((an + uTime * 0.05) * 7.639)) * ln(r - 0.93, 0.02) * 0.8;
+        L += step(0.35, fract((an - uTime * 0.08) * 3.8197)) * step(0.3, fract((an - uTime * 0.08) * 19.0986)) * ln(r - 0.77, 0.045) * 0.55;
+        for (int i = 0; i < 3; i++) { float s = an + uTime * 0.03 + float(i) * 0.5236; L += ln(r * cos(mod(s, 1.5708) - 0.7854) - 0.45, 0.007) * step(r, 0.64); }
+        float pulse = 0.75 + 0.25 * sin(uTime * 1.6 - r * 5.0);
+        float a = min(L, 1.0) * step(r, 0.985) * pulse * 0.75 + smoothstep(1.0, 0.0, r) * 0.05;
+        gl_FragColor = vec4(uCol * 1.1, a * opacity);
+      }`
+  });
+}

@@ -3,14 +3,25 @@
      部屋5〜8＋通路。天窓（シャフト）でのみ陽力を補給できる
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV, LOOK } from './gfx.js';
-import { CLOCK, animeSky, animeRidges, foliage, flowers } from './anime.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { stoneMaterial, metalMaterial, glowMaterial, fleshMaterial, noiseTexture, patternMaterial, worldUV, LOOK, toneColor, mergeStatic } from './gfx.js';
+import { CLOCK, animeSky, animeRidges, foliage, flowers, rayMaterial, poolMaterial, sigilMaterial } from './anime.js';
 import { biomeOf } from './biomes.js';
 
 const WALL_H = 6.5;      // 天井を高く
 const T = 1.0;   // 壁の厚み
 
 /* 小物の形（一度だけ作り、使い回す） */
+const _pM = new THREE.Matrix4(), _pR = new THREE.Matrix4();
+/** 置いた後の小物の外箱（隠し部屋の開口をふさぐ物を退けるのに使う） */
+function _propBox({ geo, x, y, z, m }) {
+  const P = geo.attributes.position, b = new THREE.Box3(), v = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    const a = P.getX(i), c = P.getY(i), d = P.getZ(i);
+    b.expandByPoint(v.set(m[0] * a + m[3] * c + m[6] * d + x, m[1] * a + m[4] * c + m[7] * d + y, m[2] * a + m[5] * c + m[8] * d + z));
+  }
+  return b;
+}
 function _propGeos() {
   const g = {
     box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 14),
@@ -36,7 +47,7 @@ function _propGeos() {
     g.flute.computeVertexNormals(); }
   // 岩と葉むら：球を揺らして不揃いに
   const lumpy = (geo, amt, seed, smooth) => {
-    const p = geo.attributes.position; let s = seed;
+    let p = geo.attributes.position, s = seed;
     const r = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
     const map = new Map();
     for (let i = 0; i < p.count; i++) {
@@ -44,15 +55,29 @@ function _propGeos() {
       let k = map.get(key); if (k == null) { k = 1 + (r() - 0.5) * amt; map.set(key, k); }
       p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * (p.getY(i) < 0 ? 0.7 : 1), p.getZ(i) * k);
     }
+    if (smooth) {   // 葉叢はなめらかなので、面どうしで頂点を分け合える形にする（記憶が約1/4）
+      geo.deleteAttribute('normal'); geo.deleteAttribute('uv'); geo = mergeVertices(geo, 1e-3);
+    }
     geo.computeVertexNormals();
     if (smooth) {   // 葉叢は丸みのある陰に（面ごとの角を消す）
-      const n = geo.attributes.normal, v = new THREE.Vector3();
+      p = geo.attributes.position; const n = geo.attributes.normal, v = new THREE.Vector3();
+      geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(p.count * 2), 2));
       for (let i = 0; i < p.count; i++) { v.set(p.getX(i), p.getY(i) * 1.2, p.getZ(i)).normalize(); n.setXYZ(i, n.getX(i) * 0.35 + v.x * 0.65, n.getY(i) * 0.35 + v.y * 0.65, n.getZ(i) * 0.35 + v.z * 0.65); }
     }
     return geo;
   };
   g.rock = lumpy(new THREE.IcosahedronGeometry(0.5, 2), 0.35, 11);
   g.leaf = lumpy(new THREE.IcosahedronGeometry(0.5, 2), 0.35, 23, true);
+  // 小さく置く時に使う、粗い形 [この大きさ以下なら, 形]。画面では数〜数十画素なので見分けはつかない
+  const S = (w, h) => new THREE.SphereGeometry(0.5, w, h), T = (a, b) => new THREE.TorusGeometry(0.5, 0.08, a, b), D = (w, h) => new THREE.SphereGeometry(0.5, w, h, 0, Math.PI * 2, 0, Math.PI / 2);
+  g.sph.userData.lod = [[0.14, S(6, 4)], [0.35, S(8, 6)], [0.9, S(12, 8)]];
+  g.hemi.userData.lod = [[0.35, D(8, 3)], [1.1, D(12, 5)]];
+  g.tor.userData.lod = [[0.35, T(4, 10)], [0.9, T(5, 16)], [2, T(6, 22)]];
+  g.flame.userData.lod = [[0.2, S(5, 4)]];
+  g.cyl.userData.lod = [[0.18, new THREE.CylinderGeometry(0.5, 0.5, 1, 7)]];
+  g.taper.userData.lod = [[0.35, new THREE.CylinderGeometry(0.3, 0.5, 1, 6)]];
+  g.rock.userData.lod = [[0.7, lumpy(new THREE.IcosahedronGeometry(0.5, 1), 0.3, 11)]];
+  g.leaf.userData.lod = [[1.15, lumpy(new THREE.IcosahedronGeometry(0.5, 1), 0.3, 23, true)]];
   // 壺：ろくろの輪郭
   const prof = [[0, 0], [0.18, 0], [0.26, 0.08], [0.32, 0.3], [0.3, 0.5], [0.2, 0.62], [0.13, 0.7], [0.15, 0.78], [0.19, 0.8]].map(([x, y]) => new THREE.Vector2(x, y));
   g.urn = new THREE.LatheGeometry(prof, 20);
@@ -130,37 +155,65 @@ export class World {
     if (!this._geos) this._geos = new Map();
     let arr = this._geos.get(mat);
     if (!arr) { arr = []; this._geos.set(mat, arr); }
-    let g = geo.index ? geo.toNonIndexed() : geo.clone();
-    if (sc != null) { if (typeof sc === 'number') g.scale(sc, sc, sc); else g.scale(sc[0], sc[1], sc[2]); }
-    if (rx) g.rotateX(rx);
-    if (rz) g.rotateZ(rz);
-    if (ry) g.rotateY(ry);
-    g.translate(x, y, z);
-    arr.push(g);
+    // 形は複製せず、置き方（行列）だけを覚えておく。頂点の計算は、まとめる時に一度で済ませる
+    const k = typeof sc === 'number' ? sc : 0;
+    _pM.makeScale(sc == null ? 1 : k || sc[0], sc == null ? 1 : k || sc[1], sc == null ? 1 : k || sc[2]);
+    if (rx) _pM.premultiply(_pR.makeRotationX(rx));
+    if (rz) _pM.premultiply(_pR.makeRotationZ(rz));
+    if (ry) _pM.premultiply(_pR.makeRotationY(ry));
+    // 太さのある物は太さで、丸い物は大きさで粗さを選ぶ（大きい物は元の細かい形のまま）
+    const L = geo.userData && geo.userData.lod;
+    if (L) { const thin = geo.type === 'CylinderGeometry', size = sc == null ? 1 : k || (thin ? Math.max(sc[0], sc[2]) : Math.max(sc[0], sc[1], sc[2])); for (const [m, g] of L) if (size <= m) { geo = g; break; } }
+    const e = _pM.elements;
+    arr.push({ geo, x, y, z, m: [e[0], e[1], e[2], e[4], e[5], e[6], e[8], e[9], e[10]] });
   }
   _flushGeos() {
     if (!this._geos) return;
-    this._geos.forEach((arr, mat) => {
+    // 広い場面では区画（36m四方）ごとに分け、画面の外の区画を描かずに済ませる。少ない材質は分けない（呼び出しを増やさない）
+    const jobs = [];
+    this._geos.forEach((all, mat) => {
+      let n = 0; for (const g of all) n += (g.geo.index || g.geo.attributes.position).count;
+      if (n < 30000) { jobs.push([all, mat]); return; }
+      const cells = new Map();
+      for (const g of all) { const c = Math.floor(g.x / 36) + ',' + Math.floor(g.z / 36); let a = cells.get(c); if (!a) cells.set(c, a = []); a.push(g); }
+      cells.forEach(a => jobs.push([a, mat]));
+    });
+    jobs.forEach(([arr, mat]) => {
       if (!arr.length) return;
-      let total = 0;
-      arr.forEach(g => { total += g.attributes.position.count; });
+      // 隣り合う面で頂点を分け合ったまま（番号付きで）まとめる。面ごとにほどくより、記憶が半分以下で済む
+      let total = 0, faces = 0;
+      for (const g of arr) { total += g.geo.attributes.position.count; faces += (g.geo.index || g.geo.attributes.position).count; }
       const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), uv = new Float32Array(total * 2);
-      let o = 0;
-      arr.forEach(g => {
-        pos.set(g.attributes.position.array, o * 3);
-        if (g.attributes.normal) nor.set(g.attributes.normal.array, o * 3);
-        if (g.attributes.uv) uv.set(g.attributes.uv.array, o * 2);
-        o += g.attributes.position.count;
-        g.dispose();
-      });
+      const idx = total > 65535 ? new Uint32Array(faces) : new Uint16Array(faces);
+      let o = 0, io = 0;
+      for (const { geo, x, y, z, m } of arr) {
+        const P = geo.attributes.position.array, N = geo.attributes.normal && geo.attributes.normal.array, U = geo.attributes.uv && geo.attributes.uv.array, n = geo.attributes.position.count;
+        const [a, b, c, d, e, f, g, h, i] = m;
+        // 法線は逆転置行列（余因子）で回す
+        const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, D = c * h - b * i, E = a * i - c * g, F = b * g - a * h, G = b * f - c * e, H = c * d - a * f, I = a * e - b * d;
+        const sg = a * A + b * B + c * C < 0 ? -1 : 1;
+        for (let q = 0, s = 0, t = o * 3; q < n; q++, s += 3, t += 3) {
+          const px = P[s], py = P[s + 1], pz = P[s + 2];
+          pos[t] = a * px + d * py + g * pz + x; pos[t + 1] = b * px + e * py + h * pz + y; pos[t + 2] = c * px + f * py + i * pz + z;
+          if (N) {
+            const u = N[s], v = N[s + 1], w = N[s + 2];
+            const nx = (A * u + D * v + G * w) * sg, ny = (B * u + E * v + H * w) * sg, nz = (C * u + F * v + I * w) * sg, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+            nor[t] = nx / l; nor[t + 1] = ny / l; nor[t + 2] = nz / l;
+          }
+        }
+        if (U) uv.set(U, o * 2);
+        if (geo.index) { const X = geo.index.array; for (let q = 0; q < X.length; q++) idx[io++] = X[q] + o; } else for (let q = 0; q < n; q++) idx[io++] = q + o;
+        o += n;
+      }
       const out = new THREE.BufferGeometry();
       out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      out.setIndex(new THREE.BufferAttribute(idx, 1));
       if (mat.userData && mat.userData.worldUV) worldUV(out, mat.userData.worldUV);
-      const m = new THREE.Mesh(out, mat);
-      m.castShadow = false; m.receiveShadow = true;
-      this.group.add(m);
+      const mesh = new THREE.Mesh(out, mat);
+      mesh.castShadow = false; mesh.receiveShadow = true;
+      this.group.add(mesh);
     });
     this._geos.clear();
   }
@@ -677,10 +730,11 @@ export class World {
       sky:     ['tile', 'block', 'plaster'], abyss: ['cobble', 'brick', 'cobble'], desert: ['flag', 'block', 'block'],
       void:    ['tile', 'block', 'tile']
     }[B.id] || ['flag', 'brick', 'brick'];
-    const tuned = (kind, color, meters) => patternMaterial(kind, color, meters, { rough: Math.min(1, B.rough + 0.15), metal: B.metal || 0 });
-    const floorMat = tuned(PAT[0], B.floor, PAT[0] === 'tile' ? 2.4 : 3);
-    const wallMat  = tuned(PAT[1], B.wall, 2.6);
-    this._ceilMat  = tuned(PAT[2], B.ceil, 3);
+    const A = LOOK.anime, tn = (c, lo, hi) => A ? toneColor(c, lo, hi) : c;
+    const tuned = (kind, color, meters) => patternMaterial(kind, color, meters, { rough: Math.min(1, B.rough + (A ? 0.35 : 0.15)), metal: (B.metal || 0) * (A ? 0.2 : 1) });
+    const floorMat = tuned(PAT[0], tn(B.floor, 0.12, 0.36), PAT[0] === 'tile' ? 2.4 : 3);
+    const wallMat  = tuned(PAT[1], tn(B.wall, 0.10, 0.33), 2.6);
+    this._ceilMat  = tuned(PAT[2], tn(B.ceil, 0.05, 0.2), 3);
     this.torchColor = B.torch;
 
     // ── 迷路を掘る（深さ優先） ──
@@ -914,8 +968,7 @@ export class World {
       });
       if (this._geos) this._geos.forEach((arr, mat) => {
         this._geos.set(mat, arr.filter(g => {
-          if (!g.boundingBox) g.computeBoundingBox();
-          const b = g.boundingBox;
+          const b = _propBox(g);
           if (b.max.y < 0.12) return true;                     // 床の敷物などはそのまま
           return !inQ((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2);
         }));
@@ -945,36 +998,38 @@ export class World {
     this.bossRoom = { x: hx, z: hz, w: HW, d: HD, isHall: true, cell: { N: true, S: false, E: false, W: false } };
 
     // ── 別素材：磨いた黒曜と金 ──
-    const marble = new THREE.MeshStandardMaterial({
+    const marble = LOOK.anime ? patternMaterial('tile', 0x3c3840, 3, { rough: 0.45 }) : new THREE.MeshStandardMaterial({
       color: 0x2e2a3a, roughness: 0.22, metalness: 0.45,
       emissive: new THREE.Color(0x0e0a14), emissiveIntensity: 0.6
     });
     const gold = metalMaterial(130, 0xc9a227);
-    const wallM = new THREE.MeshStandardMaterial({
+    const wallM = LOOK.anime ? patternMaterial('block', toneColor(this.biome ? this.biome.wall : 0x3a3448, 0.05, 0.16), 3) : new THREE.MeshStandardMaterial({
       color: 0x3a3448, roughness: 0.3, metalness: 0.35
     });
 
     // 床（市松）
+    const hall = new THREE.Group();          // 動かない物をまとめて描く組
+    const darkTile = LOOK.anime ? patternMaterial('tile', 0x66605f, 3, { rough: 0.5 }) : new THREE.MeshStandardMaterial({ color: 0x4a4258, roughness: 0.25, metalness: 0.4 });
     for (let i = 0; i < 8; i++) for (let k = 0; k < 7; k++) {
       const t = ((i + k) % 2 === 0);
       const tile = new THREE.Mesh(new THREE.PlaneGeometry(HW / 8, HD / 7),
-        t ? marble : new THREE.MeshStandardMaterial({ color: 0x4a4258, roughness: 0.25, metalness: 0.4 }));
+        t ? marble : darkTile);
       tile.rotation.x = -Math.PI / 2;
       tile.position.set(hx - HW / 2 + HW / 8 * (i + 0.5), 0.01, hz - HD / 2 + HD / 7 * (k + 0.5));
       tile.receiveShadow = true;
-      this.group.add(tile);
+      hall.add(tile);
     }
     // 天井
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(HW, HD), wallM);
     ceil.rotation.x = Math.PI / 2; ceil.position.set(hx, HH, hz);
-    this.group.add(ceil);
+    hall.add(ceil);
 
     // 四方の壁（北面だけ大扉ぶんを空ける）
     const DOORW = 13;
     const wall = (w, h, d, x, y, z) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallM);
       m.position.set(x, y, z); m.receiveShadow = true;
-      this.group.add(m);
+      hall.add(m);
       this.colliders.push({ min: { x: x - w / 2, z: z - d / 2 }, max: { x: x + w / 2, z: z + d / 2 } });
     };
     const side = (HW - DOORW) / 2;
@@ -989,10 +1044,10 @@ export class World {
     const z0 = gate.z + gate.d / 2 - 2, z1 = hz - HD / 2 + 2;
     const cl = new THREE.Mesh(new THREE.PlaneGeometry(cw, z1 - z0 + 4), marble);
     cl.rotation.x = -Math.PI / 2; cl.position.set(hx, 0.01, (z0 + z1) / 2);
-    this.group.add(cl);
+    hall.add(cl);
     const cc = new THREE.Mesh(new THREE.PlaneGeometry(cw, z1 - z0 + 4), wallM);
     cc.rotation.x = Math.PI / 2; cc.position.set(hx, WALL_H, (z0 + z1) / 2);
-    this.group.add(cc);
+    hall.add(cc);
     wall(1.4, WALL_H, z1 - z0 + 4, hx - cw / 2, WALL_H / 2, (z0 + z1) / 2);
     wall(1.4, WALL_H, z1 - z0 + 4, hx + cw / 2, WALL_H / 2, (z0 + z1) / 2);
 
@@ -1003,13 +1058,25 @@ export class World {
     seal.rotation.x = -Math.PI / 2; seal.position.set(hx, 0.06, hz);
     this.group.add(seal);
     this.bossSeal = seal;
+    if (LOOK.anime) {
+      // 床いっぱいに回る封印の陣と、天から落ちる大きな光（層の灯りの色）
+      seal.material.dispose(); seal.geometry.dispose();
+      seal.geometry = new THREE.PlaneGeometry(27, 27); seal.material = sigilMaterial(this.torchColor || 0xc9a227);
+      const ray = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 9.5, HH, 32, 1, true), rayMaterial());
+      ray.position.set(hx, HH / 2, hz); this.group.add(ray);
+    }
 
     for (let i = 0; i < 10; i++) {
       const a = (i / 10) * Math.PI * 2;
       const px = hx + Math.cos(a) * 17, pz = hz + Math.sin(a) * 15;
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.15, HH - 0.6, 12), gold);
-      p.position.set(px, (HH - 0.6) / 2, pz);
-      this.group.add(p);
+      const add = (geo, mat, y, ry) => { const p = new THREE.Mesh(geo, mat); p.position.set(px, y, pz); if (ry) p.rotation.y = ry; p.receiveShadow = true; hall.add(p); };
+      if (LOOK.anime) {        // 溝を彫った石柱に、金の柱頭と台座
+        const PG = this._pg || (this._pg = _propGeos());
+        const stone = patternMaterial('marble', 0xa8a09c, 3, { rough: 0.5 });
+        const sh = PG.flute.clone(); sh.scale(1.9, HH - 0.6, 1.9); add(sh, stone, (HH - 0.6) / 2);
+        add(new THREE.BoxGeometry(2.9, 0.5, 2.9), stone, 0.25); add(new THREE.BoxGeometry(2.7, 0.45, 2.7), stone, HH - 0.95);
+        [[1.3, 0.62, 0.24], [1.18, 1.02, 0.14], [1.2, HH - 1.35, 0.2], [1.08, HH - 1.8, 0.1], [1.02, HH * 0.5, 0.16]].forEach(([R, y, h]) => add(new THREE.CylinderGeometry(R, R, h, 24), gold, y));
+      } else add(new THREE.CylinderGeometry(0.9, 1.15, HH - 0.6, 12), gold, (HH - 0.6) / 2);
       this.colliders.push({ min: { x: px - 1.0, z: pz - 1.0 }, max: { x: px + 1.0, z: pz + 1.0 } });
       const fire = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), glowMaterial(0xff8a3a, 2.6, true));
       fire.position.set(px, HH - 0.3, pz);
@@ -1023,7 +1090,12 @@ export class World {
     const dais = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 7.5, 0.8, 32), marble);
     dais.position.set(hx, 0.4, hz + 6);
     dais.receiveShadow = true;
-    this.group.add(dais);
+    hall.add(dais);
+
+    hall.updateMatrixWorld(true);
+    hall.children.forEach(o => { const w = o.material.userData && o.material.userData.worldUV; if (w) worldUV(o.geometry, w, o.matrixWorld); });
+    try { mergeStatic(hall); } catch (e) { console.error(e); }
+    this.group.add(hall);
 
     // ── 大扉（唯一の入口） ──
     this._addGrandDoor(hx, hz - HD / 2);
@@ -1635,13 +1707,13 @@ export class World {
       color: 0xffe6a8, map: tex, transparent: true, opacity: 0.28,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
-    const beam = new THREE.Mesh(geo, mat);
+    const beam = new THREE.Mesh(geo, LOOK.anime ? rayMaterial() : mat);
     beam.position.set(x, (WALL_H + 1.2) / 2 - 0.5, z);
     this.group.add(beam);
 
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(r * 1.25, 24),
-      new THREE.MeshBasicMaterial({ color: 0xfff2cc, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+      LOOK.anime ? poolMaterial() : new THREE.MeshBasicMaterial({ color: 0xfff2cc, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
     );
     disc.rotation.x = -Math.PI / 2; disc.position.set(x, 0.03, z);
     this.group.add(disc);
@@ -1817,7 +1889,7 @@ export class World {
         break;
       }
       case 'palace': {
-        const marble = patternMaterial('marble', 0xe8e0d0, 2.5, { rough: 0.35 }), gold = metalMaterial(403, 0xc9a227), red = fleshMaterial(0x8a1a24), dark = fleshMaterial(0x3a0a10);
+        const marble = patternMaterial('marble', LOOK.anime ? 0xa8a090 : 0xe8e0d0, 2.5, { rough: 0.35 }), gold = metalMaterial(403, 0xc9a227), red = fleshMaterial(0x8a1a24), dark = fleshMaterial(0x3a0a10);
         const flame = glowMaterial(0xffd080, 3.0), wax = fleshMaterial(0xf0e8d8);
         // 赤い絨毯と金の縁（戸口の筋に沿う）
         P(G.disc, red, cx, 0.02, cz, [7, 1, 7]); P(G.ring, gold, cx, 0.025, cz, [7.2, 1, 7.2]);
@@ -1886,7 +1958,7 @@ export class World {
         break;
       }
       case 'sky': {
-        const marble = patternMaterial('marble', 0xf4f0e6, 2.5, { rough: 0.3 }), gold = metalMaterial(407, 0xd8b040), rockM = patternMaterial('rock', 0x8a8a9a, 1.5), turf = fleshMaterial(0x6a9a5a), cloud = fleshMaterial(0xdde4f4);
+        const marble = patternMaterial('marble', LOOK.anime ? 0xaaa8b4 : 0xf4f0e6, 2.5, { rough: 0.3 }), gold = metalMaterial(407, 0xd8b040), rockM = patternMaterial('rock', 0x8a8a9a, 1.5), turf = fleshMaterial(0x6a9a5a), cloud = fleshMaterial(0xdde4f4);
         pick.forEach(([x, z]) => { column(x, z, H, marble, gold); solid(x, z, 0.75); });
         // 浮島（当たりなし・宙に）：岩の根と草の上面、小さな木
         for (let k = 0; k < 3; k++) {

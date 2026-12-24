@@ -114,7 +114,9 @@ export const GradeShader = {
     vignette: { value: 0.82 },
     grain: { value: 0.03 },
     aberr: { value: 0.0002 },
-    anime: { value: 0 }
+    anime: { value: 0 },
+    texel: { value: new THREE.Vector2(0.001, 0.001) },
+    sharp: { value: 0.35 }
   },
   vertexShader: `
     varying vec2 vUv;
@@ -122,7 +124,7 @@ export const GradeShader = {
   `,
   fragmentShader: `
     uniform sampler2D tDiffuse;
-    uniform float time, vignette, grain, aberr, anime;
+    uniform float time, vignette, grain, aberr, anime, sharp; uniform vec2 texel;
     varying vec2 vUv;
     float rand(vec2 c){ return fract(sin(dot(c, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
@@ -160,6 +162,20 @@ export const GradeShader = {
 };
 
 /* ── レンダラ一式 ─────────────────────────── */
+/**
+ * 色みはそのまま、明るさだけを見やすい幅へ収める（層ごとの素材の差で、真っ暗・白飛びになるのを防ぐ）
+ */
+export function toneColor(hex, lo, hi) {
+  const c = new THREE.Color(hex), L = Math.max(1e-4, c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722);
+  const want = lo + (hi - lo) * Math.pow(Math.min(1, L / 0.8), 0.55), k = want / L;
+  // 暗い色を持ち上げるほど色みが強く出すぎるので、そのぶん灰へ寄せる
+  const s = Math.max(0.4, 1 - 0.27 * Math.max(0, Math.log2(k)));
+  c.setRGB(L + (c.r - L) * s, L + (c.g - L) * s, L + (c.b - L) * s);
+  c.multiplyScalar(k);
+  const top = Math.max(c.r, c.g, c.b); if (top > 1) c.multiplyScalar(1 / top);
+  return c.getHex();
+}
+
 /** いまの描き方。材質や景色を作る側が見る */
 export const LOOK = { anime: false };
 
@@ -181,6 +197,14 @@ export function applyAnimeShading() {
     '\tfloat dlL = max( directLight.color.r, max( directLight.color.g, directLight.color.b ) );\n' +
     '\tvec3 toonIrr = directLight.color / ( 1.0 + max( 0.0, dlL - 4.0 ) * 0.3 ) * mix( 0.06, 0.78, smoothstep( 0.0, 0.1, ndl ) );')
     .replace(/reflectedLight\.directDiffuse \+= irradiance \* BRDF_Lambert/, 'reflectedLight.directDiffuse += toonIrr * BRDF_Lambert');
+  // 敵や主（ANIME_RIM の印を持つ材質）：輪郭の内側に光の帯を入れ、暗い背景から浮き立たせる
+  C.lights_fragment_end += `
+#ifdef ANIME_RIM
+  { float eK = 1.0 - saturate( dot( geometryViewDir, geometryNormal ) );
+    float bnd = smoothstep( 0.55, 0.72, eK ) * smoothstep( -0.5, 0.35, ( vec4( geometryNormal, 0.0 ) * viewMatrix ).y );
+    reflectedLight.indirectDiffuse += ( material.diffuseColor * 0.7 + vec3( 0.10, 0.12, 0.17 ) ) * bnd; }
+#endif
+`;
   C.__anime = true;
 }
 
@@ -254,7 +278,11 @@ export class Gfx {
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this._shadowTick = 0;
+    // 前回この端末で落ち着いた解像度から始める（始めの数秒のつかえを無くす）
     this.scale = 1;
+    try { const v = +localStorage.getItem('solgrave_scale_' + this.quality); if (v >= 0.6 && v <= 1) this.scale = Math.min(1, v + 0.05); } catch (e) {}
+    // 材質の誤り検査は開発の時だけ。結果待ちで画面が止まるのを防ぐ
+    this.renderer.debug.checkShaderErrors = !!window.__shaderCheck;
     this._applyPixelRatio();
 
     this.scene = new THREE.Scene();
@@ -277,8 +305,12 @@ export class Gfx {
   }
 
   _applyPixelRatio() {
-    const dpr = Math.min(1.5, window.devicePixelRatio || 1) * this.scale;
-    this.renderer.setPixelRatio(dpr);
+    // 高画質は高精細な画面を活かして2倍まで。重い時は scale が下がり、軽い時は戻る
+    const cap = this.quality === 'high' ? 2 : 1.5;
+    const pr = Math.min(cap, window.devicePixelRatio || 1) * this.scale;
+    this.renderer.setPixelRatio(pr);
+    // 仕上げの処理にも同じ解像度を伝える（ここが抜けると、scale を下げても重さが変わらない）
+    if (this.composer) this.composer.setPixelRatio(pr);
   }
 
   _setupPost() {
@@ -307,6 +339,8 @@ export class Gfx {
     // ブルームは半分の解像度で十分。滲みの見た目は変わらず負荷が大きく下がる
     // アニメ調は白い雲や衣まで滲ませず、本当に光る物だけを滲ませる
     this.bloom = new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), this.style === 'anime' ? strength * 0.6 : strength, 0.6, this.style === 'anime' ? 1.05 : 0.85);
+    const bs = this.bloom.setSize.bind(this.bloom);
+    this.bloom.setSize = (w2, h2) => bs(Math.max(8, w2 / 2), Math.max(8, h2 / 2));
     this.composer.addPass(this.bloom);
     // 色の正しい変換（ACESの階調とsRGB）。これが無いと全体が眠い画になる
     this.composer.addPass(new OutputPass());
@@ -340,9 +374,10 @@ export class Gfx {
     const w = window.innerWidth, h = window.innerHeight;
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
+    this._applyPixelRatio();
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
-    this._applyPixelRatio();
+    if (this.grade) { const p2 = this.renderer.getPixelRatio(); this.grade.material.uniforms.texel.value.set(1 / (w * p2), 1 / (h * p2)); }
     if (this.fxaa) {
       const pr = this.renderer.getPixelRatio();
       this.fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (h * pr));
@@ -420,29 +455,29 @@ export class Gfx {
     return Math.min(P.length, cand.length);
   }
 
-  /** fpsが落ち続けたら解像度を下げる */
+  /** 毎秒60コマを割り続けたら描く解像度を下げ、余裕が続けば戻す（動的解像度） */
   watchPerf(dt) {
-    const fps = 1 / Math.max(0.0001, dt);
-    this._fpsSamples.push(fps);
-    if (this._fpsSamples.length > 30) this._fpsSamples.shift();
-    const avg = this._fpsSamples.reduce((a, b) => a + b, 0) / this._fpsSamples.length;
-    // 画面の書き換え回数（60Hz／120Hz）を、いちばん速かった間隔から見積もる
-    // 描く速さは毎秒60コマに揃えている（main.js）ので、狙いは60
-    const hz = 60;
-    // 狙いの速さを割り続けたら描く解像度を少し下げ、余裕が続けば戻す（動的解像度）
-    if (avg < hz * 0.8) {
+    const fps = 1 / Math.max(0.0001, dt), F = this._fpsSamples;
+    F.push(fps); if (F.length > 30) F.shift();
+    let avg = 0; for (let i = 0; i < F.length; i++) avg += F[i]; avg /= F.length;
+    // 場面を作り替えた直後のつかえは、描く重さと関係がないので数えない
+    if (this._warm > 0) this._settle = 2.5;
+    if (this._settle > 0) { this._settle -= dt; this._lowSince = this._highSince = 0; return Math.round(avg); }
+    let to = this.scale;
+    if (avg < 50) {
       this._lowSince += dt; this._highSince = 0;
-      if (this._lowSince > 1.5 && this.scale > 0.7) {
-        this.scale = Math.max(0.7, this.scale - 0.1);
-        this.resize();
-        this._lowSince = 0;
-      }
+      if (this._lowSince > 0.9) to = Math.max(0.6, this.scale - (avg < 38 ? 0.15 : 0.08));
     } else {
       this._lowSince = 0;
-      if (avg > hz * 0.95 && this.scale < 1) {
-        this._highSince = (this._highSince || 0) + dt;
-        if (this._highSince > 6) { this.scale = Math.min(1, this.scale + 0.05); this.resize(); this._highSince = 0; }
-      } else this._highSince = 0;
+      this._highSince = avg > 57.5 ? (this._highSince || 0) + dt : 0;
+      // 上げて重くなり、また下げる往復を避ける：一度つまずいた高さへは、長く待ってから戻す
+      if (this._highSince > (this.scale + 0.05 > (this._ceil || 2) ? 25 : 5)) to = Math.min(1, this.scale + 0.05);
+    }
+    if (to !== this.scale) {
+      if (to < this.scale) this._ceil = this.scale;
+      this.scale = to; this._lowSince = this._highSince = 0; this._settle = 0.4;
+      this.resize();
+      try { localStorage.setItem('solgrave_scale_' + this.quality, to.toFixed(2)); } catch (e) {}
     }
     return Math.round(avg);
   }
@@ -491,16 +526,17 @@ export function metalMaterial(seed, color) {
   return _cached('metal|' + (color || 0x6d727d), () => _makeMetal(seed, color));
 }
 function _makeMetal(seed, color) {
-  const nrm = normalTexture(256, 12, seed, 1.4); nrm.repeat.set(2, 2);
+  const nrm = normalTexture(256, 12, seed, LOOK.anime ? 0.35 : 1.4); nrm.repeat.set(2, 2);
   const rgh = roughTexture(256, 9, seed + 5, 0.18, 0.55); rgh.repeat.set(2, 2);
   return new THREE.MeshStandardMaterial({
     color: color || 0x6d727d, normalMap: nrm, roughnessMap: rgh,
-    roughness: 0.35, metalness: 0.85
+    // アニメ調の金物は、映り込みに頼らず地の色と縁の光で見せる
+    roughness: LOOK.anime ? 0.42 : 0.35, metalness: LOOK.anime ? 0.3 : 0.85
   });
 }
 export function fleshMaterial(color) {
   return _cached('flesh|' + (color || 0x6e7355), () =>
-    new THREE.MeshStandardMaterial({ color: color || 0x6e7355, roughness: 0.85, metalness: 0.02 }));
+    new THREE.MeshStandardMaterial({ color: LOOK.anime ? toneColor(color || 0x6e7355, 0.035, 0.74) : color || 0x6e7355, roughness: 0.85, metalness: 0.02 }));
 }
 /* 光る材質：強さを後から変えるものだけ個別に作る */
 export function glowMaterial(color, intensity, unique) {

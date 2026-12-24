@@ -116,6 +116,9 @@ float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
 `;
 
+/* アニメ調では縁の光の印を付ける（中身は gfx.js） */
+function rimmed(o) { const m = new THREE.MeshStandardMaterial(o); m.defines.ANIME_RIM = 1; return m; }
+
 function inject(mat, depthOnly) {
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uGait = mat.userData.uGait;
@@ -159,7 +162,7 @@ function inject(mat, depthOnly) {
 
 /** 敵の材質を作る。k：gait（0 二足 1 四足 2 飛ぶ 3 漂う 4 跳ねる）, rough, metal, opacity, noise */
 export function enemyMaterial(k) {
-  const m = new THREE.MeshStandardMaterial({
+  const m = rimmed({
     vertexColors: true, roughness: k.rough == null ? 0.82 : k.rough, metalness: k.metal || 0,
     transparent: k.opacity != null && k.opacity < 1, opacity: k.opacity == null ? 1 : k.opacity,
     depthWrite: !(k.opacity != null && k.opacity < 1),

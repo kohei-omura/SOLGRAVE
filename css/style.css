@@ -801,3 +801,45 @@ input,select{accent-color:var(--kin)}
 @media (orientation:landscape) and (max-height:430px){
   .at-map{height:max(190px,calc(100vh - 175px))}
 }
+/* 主の名：暗い場面でも読める明るさに */
+.boss-name{color:#ffb3b0;text-shadow:0 0 10px rgba(179,66,74,.9),0 1px 3px #000}
+
+/* ══ 店・階層選び・宝箱・記録・会話の仕上げ ══
+   一覧だけが動き、下のボタンは常に見えているようにする */
+#shop .panel,#floors .panel,#loot .panel,#records .panel{display:flex;flex-direction:column;overflow:hidden}
+#shop .panel>*,#floors .panel>*,#loot .panel>*,#records .panel>*{flex:0 0 auto}
+#shop .panel>.shop-list,#floors .panel>.fl-list,#loot .panel>.loot-list,#records .panel>.rec-body{
+  flex:0 1 auto;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:rgba(201,162,39,.35) transparent}
+.sh-row{border-radius:12px;padding:9px 12px;border-color:rgba(255,255,255,.08);
+  background:linear-gradient(180deg,rgba(255,255,255,.055),rgba(255,255,255,.015))}
+.sh-pr,.shop-coin b,.rec-row,.fl-btn{font-variant-numeric:tabular-nums}
+.sh-pr{font-family:inherit;font-size:14px}
+.sh-bt{border-radius:999px;min-width:74px;min-height:38px;color:#fff;border-color:rgba(255,190,190,.28);
+  background:linear-gradient(180deg,#c9525a,#8f2a33);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 3px 10px rgba(179,66,74,.28);
+  transition:transform .12s var(--ease)}
+.sh-bt:active{transform:scale(.96)}
+.sh-bt:disabled{opacity:1;color:var(--mut);background:rgba(255,255,255,.05);border-color:var(--line);box-shadow:none}
+.fl-btn{border-radius:12px;border-color:rgba(255,255,255,.1);min-height:50px;
+  background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.015));transition:transform .12s var(--ease)}
+.fl-btn:active{transform:scale(.96)}
+.fl-btn.rest{border-color:rgba(154,255,208,.45);background:linear-gradient(180deg,rgba(154,255,208,.12),rgba(154,255,208,.03))}
+.fl-btn.on{border-color:var(--kin);background:linear-gradient(180deg,rgba(201,162,39,.26),rgba(201,162,39,.07));
+  box-shadow:0 0 14px rgba(201,162,39,.22)}
+.loot-it{border-radius:12px}
+.rec-row{align-items:center;padding:7px 4px}
+.talk-in{border-radius:16px}
+@media (prefers-reduced-motion:reduce){.sh-bt,.fl-btn{transition:none}}
+.panel .btn,.talk .btn{border-radius:999px}
+.panel .btn-fill,.talk .btn-fill{border-color:rgba(255,190,190,.28);background:linear-gradient(180deg,#c9525a,#8f2a33);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 4px 14px rgba(179,66,74,.28)}
+.panel .btn-line,.talk .btn-line{color:var(--ink);border-color:rgba(255,255,255,.18);
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.02))}
+@media (orientation:landscape) and (max-height:430px){
+  #shop .panel,#floors .panel,#loot .panel,#records .panel{padding:14px 20px;max-height:94vh}
+  #shop h2,#floors h2,#loot h2,#records h2{margin-bottom:8px}
+  #shop .shop-coin{margin:-34px 0 8px;line-height:26px}
+  #floors .fl-note{margin-bottom:6px;line-height:1.5}
+  #shop .btns,#floors .btns,#loot .btns,#records .btns{margin-top:10px}
+  #shop .btns .btn,#floors .btns .btn,#loot .btns .btn,#records .btns .btn{min-height:44px;padding-top:0;padding-bottom:0}
+}

@@ -3,6 +3,7 @@
    ══════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { Gfx, glowMaterial } from './gfx.js';
+import { toneColor } from './gfx.js';
 import { Sun } from './sun.js';
 import { World } from './world.js';
 import { Player, SHOT_COST, CHARGE_COST } from './player.js';
@@ -10,7 +11,7 @@ import { Enemies, Bullets, Particles, EnemyKind, Hostile, specOf } from './enemy
 import { WEAPONS, WEAPON_ORDER, GUN_STANCES, STANCE_ORDER, SlashFX, inShape } from './weapons.js';
 import { Interior } from './interior.js';
 import { ELITES } from './forms.js';
-import { ModelStore, loadAvatar, loadCharacterRig, setAvatarStyle } from './avatar.js';
+import { ModelStore, loadAvatar, loadCharacterRig, setAvatarStyle, releaseRig } from './avatar.js';
 import { Boss } from './boss.js';
 import { Coffin } from './coffin.js';
 import { Purifier, Step } from './purifier.js';
@@ -116,13 +117,14 @@ class Game {
     this.sunLight = new THREE.DirectionalLight(0xfff0d0, 2.2);
     this.sunLight.position.set(18, 30, 12);
     this.sunLight.castShadow = true;
-    const smap = this.cfg.style === 'anime' && this.cfg.quality === 'high' ? 1536 : 768;   // アニメ調は影の縁をくっきりと
+    const smap = this.cfg.style === 'anime' && this.cfg.quality === 'high' ? 2048 : 768;   // アニメ調は影の縁をくっきりと
     this.sunLight.shadow.mapSize.set(smap, smap);
     this.sunLight.shadow.bias = -0.0008; this.sunLight.shadow.normalBias = 0.06;
     this.sunLight.shadow.camera.near = 1; this.sunLight.shadow.camera.far = 90;
     this.sunLight.shadow.camera.left = -40; this.sunLight.shadow.camera.right = 40;
     this.sunLight.shadow.camera.top = 40; this.sunLight.shadow.camera.bottom = -40;
-    this.gfx.scene.add(this.sunLight);
+    this.gfx.scene.add(this.sunLight); this.gfx.scene.add(this.sunLight.target);
+    this._sunOff = this.sunLight.position.clone();
     this.ambient = new THREE.AmbientLight(0x9fb0c8, 1.5);
     this.gfx.scene.add(this.ambient);
     // 地下でも足元が見えるよう、空と地面からの回り込みを足す
@@ -134,9 +136,9 @@ class Game {
     try {
       const pr = JSON.parse(localStorage.getItem('solgrave_progress') || 'null');
       if (pr) {
-        this.maxFloor = Math.max(1, Math.min(100, pr.maxFloor || 1));
-        this.checkpoint = pr.checkpoint || null;
-        this.coin = pr.coin || 0;
+        this.maxFloor = Math.max(1, Math.min(100, Math.floor(+pr.maxFloor) || 1));
+        this.checkpoint = pr.checkpoint && pr.checkpoint.floor > 0 ? pr.checkpoint : null;
+        this.coin = Math.max(0, +pr.coin || 0);
       }
     } catch (e) {}
     this.party = Party.load(CHARACTERS);
@@ -874,7 +876,7 @@ class Game {
       // アニメ調：日差しは暖かく強く、影は青く澄ませる。遠くは空の地平の色へ溶かす
       const P = skyPalette(T);
       this.motes.set(T.props || 'meadow');
-      this.sunLight.position.copy(SUN);          // 軒の影が壁を覆わない高さから射す
+      this._sunOff.copy(SUN);          // 軒の影が壁を覆わない高さから射す
       this.sunLight.color.setHex(T.props === 'demon' ? 0xff8a80 : dark ? 0xc8d4ff : T.props === 'desert' ? 0xffe0b0 : 0xffecd0);
       this.sunLight.intensity = dark ? 2.0 : 2.9;
       this.ambient.color.setHex(dark ? 0x8a90d8 : 0x8fb0f0); this.ambient.intensity = dark ? 1.3 : 1.15;
@@ -1124,7 +1126,7 @@ class Game {
       P.wardT = 8; P.wardCut = 0.4; this.slash.pillar(P.pos, 1.6, 6, fc, 1.1); this.slash.pillar(this.miko.pos, 1.3, 6, 0xffd0e8, 1.1);
       this.miko.mp = this.miko.maxMp;
       this.miko.stagger = 0;
-      UI.toast('日和の霊力が満ちた');
+      UI.toast(charOf(this.party.companion).name + 'の霊力が満ちた');
     } else if (e.decoy) {
       this.enemies.pushAway(P.pos.x, P.pos.z, 7, 2.2);
       P.invuln = Math.max(P.invuln, 1.2);
@@ -1264,7 +1266,8 @@ class Game {
     if (this.gfx) this.gfx.rescanLights();
   }
   _disposeRig(rig) {
-    try { rig.root.traverse(o => { if (o.isMesh && o.geometry) o.geometry.dispose(); }); } catch (e) {}
+    const live = Object.values(this._rigs || {}).filter(r => r && r !== rig);
+    releaseRig(rig, live);
   }
   /** 操作する者と供を入れ替える（日和で戦う等） */
   async swapLeader() {
@@ -1522,7 +1525,10 @@ class Game {
   /** 保存してあるモデル（または models/ に置いた物）を読み込む */
   /** 模型を入れ替えた時：読み直す（主人公＝sun、日和＝hiyori の模型も、人ごとの模型も） */
   async loadAvatars(only) {
-    this._rigs = {};
+    // 前の模型を絵ごと手放してから読み直す（残すと、差し替えた模型に前の服の絵が貼られてしまう）
+    this.player.useAvatar(null); this.miko.useAvatar(null);
+    const old = Object.values(this._rigs || {}); this._rigs = {};
+    old.forEach(r => releaseRig(r, []));
     await this.loadPartyModels();
     ['hero', 'heroine'].forEach(key => {
       const st = document.getElementById('mdl-' + key + '-st');
@@ -1730,7 +1736,12 @@ class Game {
     this.gfx.scene.background.setHex(B.fog);
     this.gfx.scene.fog.color.setHex(B.fog);
     this.gfx.scene.environmentIntensity = 0.3;
-    if (this.motes) { this.motes.set('under', B.torch); this.ambient.color.setHex(0xa4b4dc); this.ambient.intensity = 3.7; this.hemi.intensity = 3.0; this.sunLight.color.setHex(0xffffff); this.sunLight.position.set(18, 30, 12); }
+    if (this.motes) { this.motes.set('under', B.torch); this.sunLight.color.setHex(0xffffff); this._sunOff.set(18, 30, 12);
+      // 層の色を残しつつ、足元と敵が必ず見える明るさにそろえる
+      this.ambient.color.set(0xa4b4dc).lerp(new THREE.Color(B.sky), 0.4); this.ambient.intensity = 2.5; this.hemi.intensity = 2.2;
+      this.hemi.color.set(B.sky).lerp(new THREE.Color(0xffffff), 0.35); this.hemi.groundColor.setHex(toneColor(B.ground, 0.12, 0.3));
+      const fg = toneColor(new THREE.Color(B.fog).lerp(new THREE.Color(B.torch), 0.18).getHex(), 0.018, 0.12);
+      this.gfx.scene.fog.color.setHex(fg); this.gfx.scene.background.setHex(fg); }
     this.enemies.clear();
     this.hostile.clear();
     this.enemies.setFloor(this.floor);
@@ -1756,6 +1767,7 @@ class Game {
     const lord = (this.boss.powerK = this.bossPowerK(), this.boss.setFloor(this.floor));
     const st = this.world.bossStand || new THREE.Vector3(this.world.bossRoom.x, 0, this.world.bossRoom.z);
     this.boss.spawn(st.clone());
+    if (this.motes) { this.ambient.intensity = 2.9; this.hemi.intensity = 2.8; this.sunLight.intensity = 1.6; }   // 主の姿がはっきり見える明るさに
     this.boss.alive = false;                 // 会話のあいだは動かない
     this.audio.stopBGM();
 
@@ -1764,13 +1776,13 @@ class Game {
     const talks = [
       { who: 'boss', t: lord + '「……よくぞ来た、陽の子よ」' },
       { who: 'hero', t: '「お前で最後だ。地の底に、もう夜は残さない」' },
-      { who: 'miko', t: '日和「……ご武運を。わたくしが、必ずお守りします」' },
+      { who: 'miko', t: this.party.companion === 'hiyori' ? '日和「……ご武運を。わたくしが、必ずお守りします」' : charOf(this.party.companion).name + '「背中は任せて。必ず、一緒に帰ろう」' },
       { who: 'boss', t: lord + '「その灯り、消してくれよう」' }
     ];
     for (const line of talks) {
       UI.shout('');
       const box = document.getElementById('talk');
-      document.getElementById('talk-name').textContent = (line.who === 'boss') ? lord : (line.who === 'miko' ? '日和' : '陽光狩人');
+      document.getElementById('talk-name').textContent = (line.who === 'boss') ? lord : charOf(line.who === 'miko' ? this.party.companion : this.party.leader).name;
       document.getElementById('talk-role').textContent = (line.who === 'boss') ? '階の主' : '';
       document.getElementById('talk-txt').textContent = line.t;
       document.getElementById('talk-btns').innerHTML = '';
@@ -2041,6 +2053,12 @@ class Game {
         { elite: this.eliteRef && !this.eliteRef.dead ? this.eliteRef.p : null,
           secret: this.goldenRef && !this.goldenRef.dead ? this.goldenRef.p : null });
     }
+
+    // 影の範囲は操作する者に付いて動く（地下の奥でも影が落ち、狭く取るぶん縁がくっきりする）
+    { const sh = this.sunLight.shadow.camera, R = this.world.isSurface && this.phase !== Phase.INTERIOR ? 40 : 24;
+      if (sh.right !== R) { sh.left = sh.bottom = -R; sh.right = sh.top = R; sh.updateProjectionMatrix(); }
+      const g = 2, tx = Math.round(p.x / g) * g, tz = Math.round(p.z / g) * g;      // 2m刻みで動かし、影の縁のちらつきを防ぐ
+      this.sunLight.target.position.set(tx, 0, tz); this.sunLight.position.set(tx + this._sunOff.x, this._sunOff.y, tz + this._sunOff.z); }
 
     // 描画の直前に灯りを絞る（この回に生まれた灯りも拾い、光源の数が変わらないようにする）
     this.gfx.cullPointLights(this.player.pos.x, this.player.pos.z, this._maxL || 6);

@@ -36,6 +36,17 @@ export const DATES = ['市場を歩く', '茶屋でひと休み', '丘の上で�
 /* 子の名（授かった時に選ぶ） */
 const CHILD_NAMES = { f: ['陽菜', 'ひかり', 'あかり', 'さくら', 'ルミ', 'セレン', 'ミア', 'リリィ'], m: ['陽斗', '光', '朔', 'レイ', 'ノア', 'カイト', '蓮', 'アル'] };
 
+/** 保存した中身を写す。形の違う物（欠け・null・別の型）は、初めの値のまま使う */
+function adopt(G, o) {
+  const kind = v => Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v;
+  Object.keys(o).forEach(k => {
+    if (!(k in G)) { if (k[0] === '_' && o[k] != null) G[k] = o[k]; return; }
+    const want = kind(G[k]), got = kind(o[k]);
+    if (k === 'house') { if (o[k] && o[k].town) G[k] = o[k]; return; }
+    if (want === got && !(got === 'number' && !isFinite(o[k]))) G[k] = o[k];
+  });
+}
+
 export class Guild {
   constructor() {
     this.rank = 'D'; this.pts = 0;
@@ -57,7 +68,8 @@ export class Guild {
   }
   static load() {
     const G = new Guild();
-    try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o) Object.assign(G, o); } catch (e) {}
+    try { const o = JSON.parse(localStorage.getItem(KEY) || 'null'); if (o) adopt(G, o); } catch (e) {}
+    if (RANKS.indexOf(G.rank) < 0) G.rank = 'D';
     return G;
   }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this)); } catch (e) {} }
