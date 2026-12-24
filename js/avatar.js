@@ -168,7 +168,14 @@ function softenMToon(m, dirK) {
     sh.fragmentShader = sh.fragmentShader
       .replace(/getPointLightInfo\( pointLight, geometryPosition, directLight \);/g,
         'getPointLightInfo( pointLight, geometryPosition, directLight ); directLight.color *= 0.3 * saturate( dot( geometryNormal, directLight.direction ) * 0.8 + 0.2 );')
-      .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= ' + dirK.toFixed(3) + ';');
+      .replace(/getDirectionalLightInfo\( directionalLight, directLight \);/g, 'getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= ' + dirK.toFixed(3) + ';')
+      // 縁の光：輪郭の内側に、上から射す細い光の帯を入れて背景から浮き立たせる
+      .replace('col += rimMix * rim;', `col += rimMix * rim;
+        #ifndef OUTLINE
+          float edgeK = 1.0 - saturate( dot( viewDir, normal ) );
+          float band = smoothstep( 0.62, 0.74, edgeK ) * smoothstep( -0.35, 0.45, ( vec4( normal, 0.0 ) * viewMatrix ).y );
+          col += ( material.diffuseColor * 0.75 + 0.16 ) * min( reflectedLight.directSpecular * 0.42 + 0.06, vec3( 0.8 ) ) * band;
+        #endif`);
   };
   m.customProgramCacheKey = () => (baseKey ? baseKey.call(m) : '') + '|soft' + dirK;
   m.needsUpdate = true;

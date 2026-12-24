@@ -336,7 +336,7 @@ export class Particles {
         attribute float aSize; attribute vec3 aColor; varying vec3 vC;
         void main(){ vC=aColor;
           vec4 mv = modelViewMatrix * vec4(position,1.0);
-          gl_PointSize = aSize * (220.0 / -mv.z);
+          gl_PointSize = min(aSize * (130.0 / -mv.z), 26.0);
           gl_Position = projectionMatrix * mv; }
       `,
       fragmentShader: `
@@ -345,7 +345,7 @@ export class Particles {
           vec2 d = gl_PointCoord - 0.5;
           float a = smoothstep(0.5, 0.05, length(d));
           if(a<0.01) discard;
-          gl_FragColor = vec4(vC, a);
+          gl_FragColor = vec4(vC, a * 0.6 + smoothstep(0.16, 0.06, length(d)) * 0.4);
         }
       `
     });
@@ -365,6 +365,8 @@ export class Particles {
       this.vel[i * 3] = (Math.random() - 0.5) * spread;
       this.vel[i * 3 + 1] = (opts.up || 1.6) + Math.random() * spread * 0.6;
       this.vel[i * 3 + 2] = (Math.random() - 0.5) * spread;
+      // 一点に重なって白い塊にならないよう、飛び散る向きへ少し進めた所から出す
+      const ad = Math.random() * 0.22; this.pos[i * 3] += this.vel[i * 3] * ad; this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * ad; this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * ad;
       this.life[i] = opts.life || (0.7 + Math.random() * 0.8);
       this.size[i] = (opts.size || 2.6) * (0.6 + Math.random() * 0.8);
       this.col[i * 3] = c[0]; this.col[i * 3 + 1] = c[1]; this.col[i * 3 + 2] = c[2];
@@ -561,6 +563,7 @@ export class Enemies {
     e.stagger = e.elite ? 0 : Math.max(e.stagger, opts.stun || 0.25);
     if (!e.elite) e.burn = Math.max(e.burn, 1.6);   // 中ボスは燃え尽きで倒れない
     if (this.particles) this.particles.emit(new THREE.Vector3(e.p.x, this._cy(e), e.p.z), 6, { color: [1, 0.7, 0.3], size: 2.2, yOff: 0 });
+    if (this.fx) this.fx(e, this._cy(e), e.hp <= 0);
     if (e.hp <= 0) { e.dead = true; e.ash = 0.9; if (onKill) onKill(e); return true; }
     return false;
   }

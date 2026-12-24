@@ -446,87 +446,176 @@ function recolorGun(g, st) {
   g.userData.rings = g.userData.rings.map(r => { r.material = glowMaterial(st.glow || 0xffffff, 0.9, true); return r; });
 }
 
-/* ── 斬撃・突きの残光 ── */
+/* ── 斬撃・突き・爆ぜ・光柱・陣（形は板だけ、絵はすべてシェーダーで描く） ── */
+const FX = { ARC: 0, LINE: 1, RING: 2, BURST: 3, PILLAR: 4, CIRCLE: 5 };
 export class SlashFX {
   constructor(scene) {
     this.scene = scene;
     this.pool = [];
     this._geo = new Map();
-    for (let i = 0; i < 14; i++) {
-      const m = new THREE.Mesh(new THREE.BufferGeometry(),
-        new THREE.MeshBasicMaterial({ color: 0xfff0c0, transparent: true, opacity: 0,
-          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
-      m.visible = false;
-      m.frustumCulled = false;
+    this.lite = 1;
+    const base = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      uniforms: { uMode: { value: 0 }, uK: { value: 0 }, uSeed: { value: 0 }, uFlip: { value: 0 }, uPow: { value: 1 }, uCol: { value: new THREE.Color() } },
+      vertexShader: `
+        uniform float uMode; varying vec2 vUv; varying float vNear;
+        void main(){ vUv = uv;
+          if (uMode > 2.5 && uMode < 3.5) {            // 爆ぜ：いつもこちらを向く
+            vec4 mv = modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+            mv.xy += position.xy * length(modelMatrix[0].xyz); mv.z += 0.4;
+            gl_Position = projectionMatrix * mv;
+          } else gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vNear = smoothstep(1.0, 6.0, gl_Position.w); }`,
+      fragmentShader: `
+        uniform float uMode, uK, uSeed, uFlip, uPow; uniform vec3 uCol; varying vec2 vUv; varying float vNear;
+        float h2(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1)) + uSeed) * 43758.5453); }
+        float nz(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+        void main(){
+          float a = 0.0, core = 0.0; vec2 p = vUv;
+          if (uMode < 0.5) {                             // 弧：刃が走り、筋を引いて千切れる
+            float u = mix(p.x, 1.0 - p.x, uFlip), head = uK * 2.1, tr = head - u;
+            float th = pow(max(sin(clamp(u, 0.0, 1.0) * 3.14159), 0.0), 0.6);
+            float inner = 1.0 - 0.72 * th;
+            float body = smoothstep(inner, mix(inner, 1.0, 0.75) + 0.01, p.y) * smoothstep(1.0, 0.965, p.y);
+            float streak = nz(vec2(u * 3.0 - uK * 2.0, p.y * 26.0));
+            a = body * smoothstep(0.0, 0.05, tr) * smoothstep(1.15, 0.1, tr) * (0.55 + 0.7 * streak);
+            a *= smoothstep(uK * 1.15 - 0.35, uK * 1.15 + 0.1, nz(vec2(u * 9.0, p.y * 7.0)) + 0.12);
+            core = smoothstep(0.86, 0.95, p.y) * th + smoothstep(0.16, 0.0, abs(tr - 0.06)) * 0.6 * body;
+          } else if (uMode < 1.5) {                      // 突き：穂先へ細る光の槍
+            float v = p.y, w = (0.12 + 0.88 * smoothstep(1.0, 0.55, v)) * smoothstep(-0.05, 0.35, v) * (1.0 - uK * 0.75);
+            float x = abs(p.x - 0.5) * 2.0;
+            a = smoothstep(w, w * 0.25, x) * smoothstep(uK * 1.2 - 0.3, uK * 1.2, v + 0.1) * (0.65 + 0.6 * nz(vec2(x * 9.0, v * 4.0 - uK * 9.0)));
+            core = smoothstep(w * 0.4, 0.0, x);
+          } else if (uMode < 2.5) {                      // 衝撃の輪
+            float n = nz(vec2(p.x * 26.0, p.y * 3.0 - uK * 2.0));
+            a = smoothstep(0.0, 0.9, p.y) * smoothstep(1.0, 0.95, p.y) * (0.45 + 0.8 * n) * pow(1.0 - uK, 1.3) * (0.3 + 0.7 * smoothstep(0.7, 0.95, p.y));
+            core = smoothstep(0.84, 0.96, p.y);
+          } else if (uMode < 3.5) {                      // 爆ぜ：十字の星と飛び散る筋
+            vec2 d = (p - 0.5) * 2.0; float r = length(d), an = atan(d.y, d.x);
+            vec2 q = abs(mat2(0.924, 0.383, -0.383, 0.924) * d);
+            float star = smoothstep(0.055, 0.0, q.x * q.y * (1.0 + uK * 5.0) + r * 0.03 * (1.0 + uK * 3.0)) * smoothstep(1.0, 0.15, r);
+            float ray = step(0.62, h2(vec2(floor((an + 3.1416) * 5.6), 3.0))) * smoothstep(uK * 1.1 - 0.05, uK * 1.1 + 0.1, r) * smoothstep(0.35 + uK * 0.75, 0.2 + uK * 0.6, r);
+            float fl = smoothstep(0.5 * (1.0 - uK) + 0.05, 0.0, r);
+            a = (star + ray * 0.8 + fl * 0.9) * (1.0 - uK); core = fl + star * 0.7;
+          } else if (uMode < 4.5) {                      // 光柱
+            float n = nz(vec2(p.x * 14.0, p.y * 5.0 - uK * 11.0));
+            a = pow(1.0 - p.y, 1.1) * (0.3 + 0.9 * smoothstep(0.35, 0.8, n)) * smoothstep(0.0, 0.1, uK) * smoothstep(1.0, 0.45, uK) * 0.5;
+            core = smoothstep(0.75, 0.95, n) * (1.0 - p.y);
+          } else {                                       // 地に浮かぶ陣
+            vec2 d = (p - 0.5) * 2.0; float r = length(d), an = atan(d.y, d.x) + uK * 1.4, an2 = atan(d.y, d.x) - uK * 2.2;
+            float L = 0.0;
+            L += smoothstep(0.02, 0.0, abs(r - 0.95)) + smoothstep(0.012, 0.0, abs(r - 0.88)) + smoothstep(0.014, 0.0, abs(r - 0.52));
+            L += step(0.55, fract(an * 5.7296)) * smoothstep(0.03, 0.02, abs(r - 0.8)) * 0.7;                  // 符の目盛
+            for (int i = 0; i < 2; i++) { float s = an2 + float(i) * 1.0472, c3 = cos(mod(s, 2.0944) - 1.0472); L += smoothstep(0.014, 0.0, abs(r * c3 - 0.44)) * step(r, 0.9); }   // 六芒
+            a = L * smoothstep(0.0, 0.12, uK) * smoothstep(1.0, 0.6, uK) * step(r, 1.0) + smoothstep(1.0, 0.2, r) * 0.12 * (1.0 - uK);
+            a *= smoothstep(0.0, 0.02, uK * 3.0 - r * 0.6); core = L * 0.35;
+          }
+          a = clamp(a, 0.0, 1.0) * uPow * vNear * 0.85; if (a < 0.004) discard;
+          gl_FragColor = vec4(mix(uCol * 1.15, vec3(1.35), clamp(core, 0.0, 1.0) * 0.7), a);
+        }`
+    });
+    for (let i = 0; i < 36; i++) {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), base.clone());
+      m.visible = false; m.frustumCulled = false; m.renderOrder = 5;
       scene.add(m);
       this.pool.push({ m, t: 0, dur: 0.2 });
     }
     this._line = new THREE.PlaneGeometry(1, 1);
-    this._line.rotateX(-Math.PI / 2);
+    this._line.rotateX(Math.PI / 2);          // uv.y が +Z（穂先）へ増える
     this._line.translate(0, 0, 0.5);
-    this._ring = new THREE.RingGeometry(0.82, 1, 40);
-    this._ring.rotateX(-Math.PI / 2);
+    this._ring = this._polar(0, Math.PI, 0.55, 56);
+    this._quad = new THREE.PlaneGeometry(2, 2);
+    this._disc = new THREE.PlaneGeometry(2, 2); this._disc.rotateX(-Math.PI / 2);
+    this._tube = new THREE.CylinderGeometry(1, 1, 1, 28, 1, true); this._tube.translate(0, 0.5, 0);
     this.head = 0;
+  }
+  /** 扇の板。uv.x＝振りの向き、uv.y＝内→外。中心は +Z */
+  _polar(mid, half, inner, seg) {
+    const pos = [], uv = [], idx = [];
+    for (let i = 0; i <= seg; i++) {
+      const u = i / seg, a = mid + (u * 2 - 1) * half, s = Math.sin(a), c = Math.cos(a);
+      pos.push(s * inner, 0, c * inner, s, 0, c); uv.push(u, 0, u, 1);
+      if (i < seg) { const b = i * 2; idx.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    return g;
   }
   _arcGeo(arc) {
     const k = Math.round(arc * 100);
     let g = this._geo.get(k);
-    if (!g) {
-      // 扇の中心が +Z を向くように作る
-      g = new THREE.RingGeometry(0.35, 1, 28, 1, Math.PI / 2 - arc, arc * 2);
-      g.rotateX(-Math.PI / 2);
-      g.scale(1, 1, -1);
-      this._geo.set(k, g);
-    }
+    if (!g) { g = this._polar(0, arc, 0.3, 32); this._geo.set(k, g); }
     return g;
   }
-  _take() {
+  _take(mode, geo, color, dur) {
     const s = this.pool[this.head];
     this.head = (this.head + 1) % this.pool.length;
+    s.m.geometry = geo;
+    const U = s.m.material.uniforms;
+    U.uMode.value = mode; U.uK.value = 0; U.uSeed.value = Math.random() * 40; U.uFlip.value = 0; U.uPow.value = 1;
+    U.uCol.value.setHex(color == null ? 0xfff0c0 : color);
+    s.m.rotation.set(0, 0, 0);
+    s.t = 0; s.dur = dur; s.from = 1; s.to = 1; s.mode = mode;
+    s.m.visible = true;
     return s;
   }
   /** 扇の斬撃 */
   arc(pos, yaw, range, arc, color, flip, y) {
-    const s = this._take();
-    s.m.geometry = this._arcGeo(arc);
+    const s = this._take(FX.ARC, this._arcGeo(arc), color, 0.3);
     s.m.position.set(pos.x, (y == null ? 1.2 : y), pos.z);
     s.m.rotation.set(flip ? 0.25 : -0.25, yaw, 0);
+    s.m.material.uniforms.uFlip.value = flip ? 1 : 0;
+    s.base = range; s.to = 1.1;
     s.m.scale.set(range, 1, range);
-    s.m.material.color.setHex(color || 0xfff0c0);
-    s.t = 0; s.dur = 0.2; s.grow = 1.08; s.base = range;
-    s.m.visible = true;
   }
   /** 直線の突き */
   line(pos, yaw, range, width, color, y) {
-    const s = this._take();
-    s.m.geometry = this._line;
+    const s = this._take(FX.LINE, this._line, color, 0.24);
     s.m.position.set(pos.x, (y == null ? 1.25 : y), pos.z);
     s.m.rotation.set(0, yaw, 0);
-    s.m.scale.set(width, 1, range);
-    s.m.material.color.setHex(color || 0xfff0c0);
-    s.t = 0; s.dur = 0.16; s.grow = 1; s.base = range;
-    s.m.visible = true;
+    s.base = 0;
+    s.m.scale.set(width * 1.5, 1, range * 1.08);
   }
   /** 地を打つ輪 */
   ring(pos, r, color) {
-    const s = this._take();
-    s.m.geometry = this._ring;
-    s.m.position.set(pos.x, 0.1, pos.z);
-    s.m.rotation.set(0, 0, 0);
-    s.m.scale.set(r * 0.3, 1, r * 0.3);
-    s.m.material.color.setHex(color || 0xffd070);
-    s.t = 0; s.dur = 0.35; s.grow = 3.3; s.base = r * 0.3; s.isRing = true;
-    s.m.visible = true;
+    const s = this._take(FX.RING, this._ring, color, 0.45);
+    s.m.position.set(pos.x, 0.12 + (pos.y || 0), pos.z);
+    s.base = r; s.from = 0.25; s.to = 1.05; s.ease = true;
+    s.m.scale.set(r * 0.25, 1, r * 0.25);
+  }
+  /** 当たり・撃破の爆ぜ */
+  burst(x, y, z, size, color, dur) {
+    const s = this._take(FX.BURST, this._quad, color, dur || 0.28);
+    s.m.position.set(x, y, z);
+    s.base = size; s.from = 0.6; s.to = 1.25; s.ease = true;
+    s.m.scale.setScalar(size * 0.6);
+  }
+  /** 立ちのぼる光柱 */
+  pillar(pos, r, h, color, dur) {
+    const s = this._take(FX.PILLAR, this._tube, color, dur || 0.8);
+    s.m.position.set(pos.x, pos.y || 0, pos.z);
+    s.base = 0; s.m.scale.set(r, h, r);
+  }
+  /** 足元の陣 */
+  circle(pos, r, color, dur) {
+    const s = this._take(FX.CIRCLE, this._disc, color, dur || 0.9);
+    s.m.position.set(pos.x, 0.09 + (pos.y || 0), pos.z);
+    s.base = r; s.from = 0.85; s.to = 1.05; s.ease = true;
+    s.m.scale.set(r, 1, r);
   }
   update(dt) {
     for (const s of this.pool) {
       if (!s.m.visible) continue;
       s.t += dt;
       const k = s.t / s.dur;
-      if (k >= 1) { s.m.visible = false; s.isRing = false; continue; }
-      s.m.material.opacity = (1 - k) * 0.85;
-      if (s.isRing) { const sc = s.base * (1 + k * (s.grow - 1)); s.m.scale.set(sc, 1, sc); }
-      else if (s.grow !== 1) { const sc = s.base * (1 + k * (s.grow - 1)); s.m.scale.set(sc, 1, sc); }
+      if (k >= 1) { s.m.visible = false; s.ease = false; continue; }
+      s.m.material.uniforms.uK.value = k;
+      if (s.base) {
+        const e = s.ease ? 1 - Math.pow(1 - k, 3) : k, sc = s.base * (s.from + (s.to - s.from) * e);
+        s.m.scale.set(sc, s.mode === FX.BURST ? sc : 1, sc);
+      }
     }
   }
 }

@@ -136,6 +136,8 @@ export const GradeShader = {
       col.g = texture2D(tDiffuse, uv).g;
       col.b = texture2D(tDiffuse, uv - off).b;
       col.a = 1.0;
+          // 光の重なりで画面が白く飛ばないよう、明るさに天井を設ける（色みは保つ）
+          float pk = max(col.r, max(col.g, col.b)); if (pk > 1.0) col.rgb *= (1.0 + 1.1 * (1.0 - exp(-(pk - 1.0) * 0.7))) / pk;
       // 映画のような色：暗部は青く、明部は暖かく、ゆるいS字で締める
       float l = dot(col.rgb, vec3(0.2126, 0.7152, 0.0722));
       float cool = mix(0.55, 0.25, anime), warm = mix(0.5, 0.3, anime);
@@ -158,6 +160,9 @@ export const GradeShader = {
 };
 
 /* ── レンダラ一式 ─────────────────────────── */
+/** いまの描き方。材質や景色を作る側が見る */
+export const LOOK = { anime: false };
+
 /**
  * アニメ調（原神・ゼンゼロ型）の陰影：光と影の境を細い帯にして、面をくっきり塗り分ける。
  * すべての質感のある材質（MeshStandard／Physical）の直接光に効く。材質の作り直しは不要。
@@ -166,12 +171,16 @@ export const GradeShader = {
 export function applyAnimeShading() {
   const C = THREE.ShaderChunk;
   if (C.__anime) return;
-  const from = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );\n\n\tvec3 irradiance = dotNL * directLight.color;';
-  if (C.lights_physical_pars_fragment.indexOf(from) < 0) return;
+  // 配布版は改行や字下げが詰められているため、空白の数に頼らず探す
+  const from = /float dotNL = saturate\( dot\( geometryNormal, directLight\.direction \) \);\s*vec3 irradiance = dotNL \* directLight\.color;/;
+  if (!from.test(C.lights_physical_pars_fragment)) { console.error('アニメ調の陰影を差し込めませんでした'); return; }
+  // 面の塗り（拡散）だけを段分けにし、つや（鏡面）は元の計算のまま残す。強すぎる近くの灯りは頭を抑える
   C.lights_physical_pars_fragment = C.lights_physical_pars_fragment.replace(from,
     'float ndl = dot( geometryNormal, directLight.direction );\n\tfloat dotNL = saturate( ndl );\n' +
-    '\t// 光の当たる側は明るく一様に、影の側は一段落とす（境は細い帯）\n' +
-    '\tvec3 irradiance = directLight.color * mix( 0.14, 0.94, smoothstep( 0.0, 0.08, ndl ) );');
+    '\tvec3 irradiance = dotNL * directLight.color;\n' +
+    '\tfloat dlL = max( directLight.color.r, max( directLight.color.g, directLight.color.b ) );\n' +
+    '\tvec3 toonIrr = directLight.color / ( 1.0 + max( 0.0, dlL - 4.0 ) * 0.3 ) * mix( 0.06, 0.78, smoothstep( 0.0, 0.1, ndl ) );')
+    .replace(/reflectedLight\.directDiffuse \+= irradiance \* BRDF_Lambert/, 'reflectedLight.directDiffuse += toonIrr * BRDF_Lambert');
   C.__anime = true;
 }
 
@@ -204,6 +213,8 @@ class AnimeScenePass extends Pass {
           float edge = smoothstep(0.025, 0.09, lap);
           float dist = 1.0 / max(c, 1e-5);
           edge *= smoothstep(90.0, 30.0, dist);
+          // 葉や草は透明度に印（1未満）を持つ。一枚ごとの線でうるさくならないよう、ごく薄くする
+          edge *= mix(0.12, 1.0, step(0.7, col.a)); col.a = 1.0;
           col.rgb = mix(col.rgb, col.rgb * 0.22 + ink * 0.6, edge * 0.85);
           gl_FragColor = col;
         }`,
@@ -226,7 +237,8 @@ export class Gfx {
   constructor(canvas, quality, style) {
     this.quality = quality || 'mid';
     this.style = style === 'anime' ? 'anime' : 'real';
-    if (this.style === 'anime') applyAnimeShading();
+    LOOK.anime = this.style === 'anime';
+    if (LOOK.anime) applyAnimeShading();
     this.renderer = new THREE.WebGLRenderer({
       // 縁のギザギザは後段（SMAA／FXAA）で消すので、画面そのものの多重標本は使わない（重さだけ掛かる）
       canvas, antialias: false, powerPreference: 'high-performance', alpha: false, stencil: false
@@ -272,7 +284,8 @@ export class Gfx {
   _setupPost() {
     const w = window.innerWidth, h = window.innerHeight;
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(this.style === 'anime' ? new AnimeScenePass(this.scene, this.camera) : new RenderPass(this.scene, this.camera));
+    const first = this.style === 'anime' ? new AnimeScenePass(this.scene, this.camera) : new RenderPass(this.scene, this.camera);
+    this.composer.addPass(first);
 
     // 高画質：物の接地や凹みに落ちる柔らかな陰（環境遮蔽）
     this.gtao = null;
@@ -282,6 +295,8 @@ export class Gfx {
         this.gtao.blendIntensity = 0.85;
         this.gtao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12 });
         this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, rings: 2, samples: 12 });
+        // アニメ調は輪郭線用の奥行きが手元にある。それを使い、陰のために場面をもう一度描くのをやめる
+        if (first.rt) this.gtao.setGBuffer(first.rt.depthTexture);
         // 環境遮蔽はもともと柔らかくぼかす陰なので、半分の解像度で求めても見た目はほぼ同じ（重さは約1/4）
         const gs = this.gtao.setSize.bind(this.gtao);
         this.gtao.setSize = (w2, h2) => gs(Math.max(1, Math.ceil(w2 / 2)), Math.max(1, Math.ceil(h2 / 2)));
@@ -290,7 +305,8 @@ export class Gfx {
     }
     const strength = this.quality === 'low' ? 0.45 : this.quality === 'high' ? 0.7 : 0.58;
     // ブルームは半分の解像度で十分。滲みの見た目は変わらず負荷が大きく下がる
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), strength, 0.6, 0.85);
+    // アニメ調は白い雲や衣まで滲ませず、本当に光る物だけを滲ませる
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), this.style === 'anime' ? strength * 0.6 : strength, 0.6, this.style === 'anime' ? 1.05 : 0.85);
     this.composer.addPass(this.bloom);
     // 色の正しい変換（ACESの階調とsRGB）。これが無いと全体が眠い画になる
     this.composer.addPass(new OutputPass());
@@ -688,6 +704,22 @@ export function patternMaterial(kind, color, meters, opts) {
     roughness: opts.rough == null ? 1 : opts.rough, metalness: opts.metal || 0,
     normalScale: new THREE.Vector2(opts.bump || 1.2, opts.bump || 1.2)
   });
+  if (LOOK.anime) {
+    // アニメ調：模様の明暗を平均へ寄せ、凹凸を弱めて、手塗りのような広い面にする
+    m.normalScale.multiplyScalar(0.4);
+    const avg = lin(((PAT_GREY >> 16) & 255) / 255);
+    const c = m.color, g = (c.r + c.g + c.b) / 3;      // 明るさを保ったまま彩度だけ少し上げる（1を超える補正色も壊さない）
+    c.setRGB(Math.max(0, g + (c.r - g) * 1.12), Math.max(0, g + (c.g - g) * 1.12), Math.max(0, g + (c.b - g) * 1.12));
+    m.onBeforeCompile = sh => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
+        #ifdef USE_MAP
+          vec3 tx = texture2D( map, vMapUv ).rgb;
+          float tl = dot( tx, vec3( 0.333 ) );
+          diffuseColor.rgb *= mix( vec3( ${avg.toFixed(4)} ), tx, 0.5 ) * mix( 0.62, 1.0, smoothstep( ${(avg * 0.22).toFixed(4)}, ${(avg * 0.5).toFixed(4)}, tl ) ) * 1.12;
+        #endif`);
+    };
+    m.customProgramCacheKey = () => 'anime-pattern';
+  }
   m.userData.worldUV = meters || 2;
   _patCache.set(key, m);
   return m;
